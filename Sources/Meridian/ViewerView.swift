@@ -1,18 +1,11 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-private let backdrop = Color(hex: 0x0E0E12)
-private let muted = Color(hex: 0xADABB4)
-private let secondary = Color(hex: 0x918F9B)
-private let accent = Color(hex: 0xFFCB8C)
+private let backdrop = MeridianTheme.backdrop
+private let muted = MeridianTheme.muted
+private let secondary = MeridianTheme.secondary
+private let accent = MeridianTheme.accent
 private let hairline = Color.white.opacity(0.14)
-
-extension Color {
-    fileprivate init(hex: UInt32) {
-        self.init(red: Double((hex >> 16) & 255) / 255, green: Double((hex >> 8) & 255) / 255,
-                  blue: Double(hex & 255) / 255)
-    }
-}
 
 struct ViewerView: View {
     @ObservedObject var model: ViewerModel
@@ -20,7 +13,7 @@ struct ViewerView: View {
     @State private var dropTargeted = false
     @State private var showingInfo = false
     @State private var hoveringChrome = false
-    @State private var ambient: ImagePreview?
+    @State private var ambient: CGImage?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let edge: CGFloat = 14
@@ -49,6 +42,7 @@ struct ViewerView: View {
         .background(backdrop)
         .background(PointerActivity(onMove: { activity.poke() }, onExit: { activity.leave() }))
         .preferredColorScheme(.dark)
+        .tint(accent)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: chromeVisible)
         .onAppear { model.setSidebarOverlay(true) }
         .onChange(of: chromePinned, initial: true) { _, pinned in activity.setPinned(pinned) }
@@ -58,7 +52,8 @@ struct ViewerView: View {
             guard let entry = model.current else { ambient = nil; return }
             let thumbnail = await ImageCache.shared.thumbnail(for: entry)
             guard !Task.isCancelled else { return }
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.6)) { ambient = thumbnail }
+            let neutralThumbnail = thumbnail.flatMap { MeridianTheme.ambientImage($0.image) }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.6)) { ambient = neutralThumbnail }
         }
         .onDrop(of: [.fileURL], isTargeted: $dropTargeted, perform: model.handleDrop)
         .overlay {
@@ -78,15 +73,14 @@ struct ViewerView: View {
         Color.clear
             .overlay {
                 if let ambient {
-                    Image(decorative: ambient.image, scale: 1)
+                    Image(decorative: ambient, scale: 1)
                         .resizable()
                         .scaledToFill()
                         .rotationEffect(.degrees(Double(model.turns) * -90))
                         .scaleEffect(model.turns.isMultiple(of: 2) ? 1.15 : 1.7)
                         .blur(radius: 46, opaque: true)
-                        .saturation(1.2)
-                        .opacity(0.95)
-                        .id(ObjectIdentifier(ambient.image))
+                        .opacity(0.56)
+                        .id(ObjectIdentifier(ambient))
                         .transition(.opacity)
                 }
             }
@@ -1009,7 +1003,7 @@ private struct AccentButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(Color(hex: 0x251A12))
+            .foregroundStyle(backdrop)
             .padding(.horizontal, 14)
             .frame(minHeight: 30)
             .background(accent.opacity(enabled ? (configuration.isPressed ? 0.83 : 1) : 0.5), in: Capsule())

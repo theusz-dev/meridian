@@ -24,7 +24,8 @@ for arch in arm64 x86_64; do
 done
 xcrun lipo -create "$work/Meridian-arm64" "$work/Meridian-x86_64" -output "$app/Contents/MacOS/Meridian"
 
-CLANG_MODULE_CACHE_PATH="$work/ModuleCache" xcrun swift Scripts/MakeIcon.swift "$app/Contents/Resources/AppIcon.icns"
+CLANG_MODULE_CACHE_PATH="$work/ModuleCache" xcrun swift Scripts/MakeIcon.swift \
+    Resources/AppIcon.png "$app/Contents/Resources/AppIcon.icns"
 cp "$sparkle/LICENSE" "$app/Contents/Resources/Sparkle-LICENSE.txt"
 cp Resources/Info.plist "$app/Contents/Info.plist"
 if [[ -n "$update_key" ]]; then

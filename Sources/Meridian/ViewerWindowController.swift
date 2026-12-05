@@ -16,7 +16,7 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
-        window.backgroundColor = NSColor(srgbRed: 0.12, green: 0.125, blue: 0.14, alpha: 1)
+        window.backgroundColor = MeridianTheme.backdropColor
         window.appearance = NSAppearance(named: .darkAqua)
         let content = NSHostingView(rootView: ViewerView(model: model).frame(minWidth: 360, minHeight: 280))
         content.safeAreaRegions = []

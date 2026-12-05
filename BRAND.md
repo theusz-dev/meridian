@@ -16,23 +16,20 @@ Descrição de uma linha: *Visualizador de imagens nativo, rápido e minimalista
 
 ## Ideia visual
 
-O céu no fim do crepúsculo: a última luz quente no horizonte, as montanhas em camadas de ameixa e índigo e uma estrela no ponto mais alto do seu caminho, sobre o arco do meridiano. A estrela de quatro pontas é o símbolo da marca. O arco tracejado que passa por ela é o meridiano.
+As fotos ocupam o centro da experiência. Preto e grafite formam as superfícies, e o branco-gelo destaca os controles, as ações principais e o enquadramento do recorte. A luz que atravessa o ícone remete ao meridiano celeste.
 
-O ícone mostra duas fotos empilhadas, que representam as várias janelas e a comparação. Na foto da frente aparece a paisagem do crepúsculo com a estrela cruzando o meridiano.
+O ícone **Preto e gelo** mostra duas imagens lado a lado, ligadas por uma diagonal de luz. As duas janelas representam a comparação de imagens, e a diagonal remete à passagem da luz pelo meridiano. Sobre a base quase preta (`#101215`), os painéis em grafite (`#384049`) e branco-gelo (`#F0F3F6`) mantêm o contraste no Dock. O arquivo mestre fica em [Resources/AppIcon.png](Resources/AppIcon.png).
 
 ## Cores
 
 | Nome | Hex | Uso |
 | --- | --- | --- |
-| Noite | `#14131B` | Fundo principal |
-| Índigo | `#22212A` | Superfícies e cartões |
-| Ameixa | `#4C3D59` | Camadas, bordas e detalhes |
-| Malva | `#705267` | Gradientes do céu |
-| Brasa | `#D89B75` | Destaques e o horizonte |
-| Âmbar | `#F5D2A6` | Botões e realces |
-| Estrela | `#FFF6E6` | Texto sobre fundo escuro e brilhos |
+| Preto | `#101215` | Fundo principal e texto dos botões claros |
+| Grafite | `#384049` | Superfícies e painel escuro do ícone |
+| Cinza frio | `#B5BEC7` | Texto secundário |
+| Branco-gelo | `#F0F3F6` | Ações, seleções e painel claro do ícone |
 
-O gradiente da marca vai de Malva a Brasa, de cima para baixo, como o céu ao anoitecer.
+As imagens usam suas cores originais. O fundo ambiente desfocado usa tons neutros.
 
 ## Tipografia
 

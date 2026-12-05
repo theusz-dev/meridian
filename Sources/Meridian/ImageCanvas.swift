@@ -92,12 +92,16 @@ final class RasterView: NSView {
         photoLayer.shadowRadius = 15
         photoLayer.minificationFilter = .linear
 
-        let accent = NSColor(srgbRed: 1, green: 0.80, blue: 0.55, alpha: 1).cgColor
+        let accent = MeridianTheme.accentColor.cgColor
         cropShade.fillColor = NSColor.black.withAlphaComponent(0.66).cgColor
         cropShade.fillRule = .evenOdd
         cropOutline.fillColor = nil
         cropOutline.strokeColor = accent
         cropOutline.lineWidth = 1.25
+        cropOutline.shadowColor = NSColor.black.cgColor
+        cropOutline.shadowOpacity = 0.9
+        cropOutline.shadowOffset = .zero
+        cropOutline.shadowRadius = 1.5
         cropGrid.fillColor = nil
         cropGrid.strokeColor = NSColor.white.withAlphaComponent(0.38).cgColor
         cropGrid.lineWidth = 0.65

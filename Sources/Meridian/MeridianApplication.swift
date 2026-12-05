@@ -10,6 +10,9 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
     private var keyMonitor: Any?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if let icon = MeridianTheme.icon {
+            NSApp.applicationIconImage = icon
+        }
         installMenu()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] in self?.handleKey($0) }
         ready = true
