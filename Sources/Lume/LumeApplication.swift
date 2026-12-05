@@ -18,10 +18,12 @@ final class LumeApplication: NSObject, NSApplicationDelegate, NSMenuItemValidati
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = false
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 930, height: 530)
+        window.minSize = NSSize(width: 760, height: 480)
         window.backgroundColor = NSColor(srgbRed: 0.12, green: 0.125, blue: 0.14, alpha: 1)
         window.appearance = NSAppearance(named: .darkAqua)
-        window.contentView = NSHostingView(rootView: ViewerView(model: model))
+        let content = NSHostingView(rootView: ViewerView(model: model))
+        content.safeAreaRegions = []
+        window.contentView = content
         window.center()
         window.setFrameAutosaveName("Lume Main Window")
         window.makeKeyAndOrderFront(nil)
@@ -57,9 +59,15 @@ final class LumeApplication: NSObject, NSApplicationDelegate, NSMenuItemValidati
             model.changeCamera(.closer)
             return nil
         }
-        if modifiers.isEmpty && event.keyCode == 53 && model.cropMode {
-            model.stopCrop()
-            return nil
+        if modifiers.isEmpty && event.keyCode == 53 {
+            if model.cropMode {
+                model.stopCrop()
+                return nil
+            }
+            if model.isPhotoOnly {
+                model.changeCamera(.fit)
+                return nil
+            }
         }
         guard modifiers.isEmpty, !(window?.firstResponder is NSTextView) else { return event }
         switch event.keyCode {
@@ -162,8 +170,8 @@ final class LumeApplication: NSObject, NSApplicationDelegate, NSMenuItemValidati
         case #selector(refresh), #selector(reveal): return model.folder != nil
         case #selector(search): return model.folder != nil && !model.cropMode
         case #selector(toggleSidebar):
-            item.title = model.sidebarVisible ? "Ocultar barra lateral" : "Mostrar barra lateral"
-            return true
+            item.title = model.sidebarVisible && !model.isPhotoOnly ? "Ocultar barra lateral" : "Mostrar barra lateral"
+            return model.folder != nil
         default: return true
         }
     }
@@ -186,7 +194,7 @@ final class LumeApplication: NSObject, NSApplicationDelegate, NSMenuItemValidati
     @objc private func actual() { model.changeCamera(.actual) }
     @objc private func zoomIn() { model.changeCamera(.closer) }
     @objc private func zoomOut() { model.changeCamera(.farther) }
-    @objc private func toggleSidebar() { model.sidebarVisible.toggle() }
+    @objc private func toggleSidebar() { model.toggleSidebar() }
 
     @objc private func openRecent(_ item: NSMenuItem) {
         if let url = item.representedObject as? URL {

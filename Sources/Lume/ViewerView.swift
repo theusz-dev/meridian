@@ -18,31 +18,55 @@ extension Color {
 struct ViewerView: View {
     @ObservedObject var model: ViewerModel
     @State private var dropTargeted = false
+    @State private var hoveringToolbar = false
+    @State private var showingInfo = false
+
+    private let toolbarHeight: CGFloat = 39
+    private let sidebarWidth: CGFloat = 182
+    private let cropBarHeight: CGFloat = 40
+
+    private var showsSidebar: Bool { model.folder != nil && model.sidebarVisible && !model.isPhotoOnly }
+    private var showsToolbar: Bool { !model.isPhotoOnly || hoveringToolbar || showingInfo }
+
+    private var viewportInsets: NSEdgeInsets {
+        NSEdgeInsets(top: model.isPhotoOnly ? 0 : toolbarHeight, left: showsSidebar ? sidebarWidth : 0,
+                     bottom: model.cropMode ? cropBarHeight : 0, right: 0)
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            titleStrip
-            line
-            toolbar
-            line
-            HStack(spacing: 0) {
-                if model.sidebarVisible {
-                    FolderSidebar(model: model)
-                        .frame(width: 244)
-                        .background(sidebar)
-                    Rectangle().fill(divider).frame(width: 1)
-                }
-                VStack(spacing: 0) {
-                    workspace
-                    if model.cropMode { cropBar }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        ZStack(alignment: .top) {
+            workspace
+            if showsSidebar {
+                FolderSidebar(model: model)
+                    .frame(width: sidebarWidth)
+                    .background(sidebar)
+                    .overlay(alignment: .trailing) {
+                        Rectangle().fill(divider).frame(width: 1).allowsHitTesting(false)
+                    }
+                    .padding(.top, toolbarHeight)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            line
-            statusBar
+            if model.cropMode {
+                cropBar
+                    .padding(.leading, viewportInsets.left)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            }
+            toolbarSurface
+            if let notice = model.notice {
+                Label(notice, systemImage: "checkmark.circle")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(accent)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 7)
+                    .background(chrome, in: Capsule())
+                    .padding(13)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .allowsHitTesting(false)
+            }
         }
         .background(chrome)
         .preferredColorScheme(.dark)
+        .onChange(of: model.current?.url) { _, _ in showingInfo = false }
         .onDrop(of: [.fileURL], isTargeted: $dropTargeted, perform: model.handleDrop)
         .overlay {
             if dropTargeted {
@@ -53,130 +77,193 @@ struct ViewerView: View {
         }
     }
 
-    private var titleStrip: some View {
-        HStack(spacing: 7) {
-            Image(systemName: "aperture")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(accent)
-                .accessibilityHidden(true)
-            Text("Lume")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.91))
-            Spacer()
+    private var toolbarSurface: some View {
+        ZStack {
+            if showsToolbar {
+                toolbar
+            } else {
+                Color.clear
+            }
         }
-        .padding(.leading, 87)
-        .frame(height: 34)
-        .background(Color(hex: 0x202126))
-        .background(WindowDragSurface())
+        .frame(height: toolbarHeight)
+        .contentShape(Rectangle())
+        .onHover { hoveringToolbar = $0 }
+        .background(WindowDragSurface(showsButtons: showsToolbar).allowsHitTesting(showsToolbar))
     }
 
     private var toolbar: some View {
-        HStack(spacing: 0) {
-            HStack(spacing: 9) {
-                ToolIcon("sidebar.left", label: model.sidebarVisible ? "Ocultar barra lateral" : "Mostrar barra lateral",
-                         active: model.sidebarVisible) { model.sidebarVisible.toggle() }
-                Button(action: model.chooseFolder) {
-                    Label("Abrir pasta", systemImage: "folder")
-                }
-                .buttonStyle(QuietButton())
-                .help("Abrir pasta (⇧⌘O)")
-                Spacer(minLength: 0)
+        HStack(spacing: 4) {
+            ToolIcon("folder", label: "Abrir pasta (⇧⌘O)", width: 28, action: model.chooseFolder)
+            if model.folder != nil {
+                ToolIcon("sidebar.left", label: showsSidebar ? "Ocultar barra lateral" : "Mostrar barra lateral",
+                         active: showsSidebar, width: 28, action: model.toggleSidebar)
             }
-            .padding(.horizontal, 12)
-            .frame(width: model.sidebarVisible ? 244 : 164)
-
-            HStack(spacing: 3) {
-                ToolIcon("chevron.left", label: "Imagem anterior (←)") { model.move(-1) }
+            if model.current != nil {
+                toolSeparator
+                ToolIcon("chevron.left", label: "Imagem anterior (←)", width: 25) { model.move(-1) }
                     .disabled(!model.canGoBack)
-                ToolIcon("chevron.right", label: "Próxima imagem (→)") { model.move(1) }
+                ToolIcon("chevron.right", label: "Próxima imagem (→)", width: 25) { model.move(1) }
                     .disabled(!model.canGoForward)
             }
-            .padding(.leading, 10)
 
-            Spacer(minLength: 12)
-            VStack(spacing: 2) {
-                if let current = model.current {
-                    Text(current.name)
-                        .font(.system(size: 13, weight: .semibold))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .accessibilityAddTraits(.isHeader)
-                    if let index = model.currentIndex {
-                        Text("\(index + 1) de \(model.visibleEntries.count)")
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
-                            .foregroundStyle(muted)
-                    }
-                }
-            }
-            .frame(maxWidth: 420)
-            Spacer(minLength: 12)
+            imageTitle
+                .padding(.horizontal, 7)
 
-            HStack(spacing: 5) {
-                ToolIcon("rotate.left", label: "Girar à esquerda (⌘L)") { model.rotate(-1) }
-                    .disabled(model.preview == nil || model.saving)
+            Spacer(minLength: 5)
+            if model.preview != nil {
+                zoomControls
+                toolSeparator
+                ToolIcon("rotate.left", label: "Girar à esquerda (⌘L)", width: 28) { model.rotate(-1) }
+                    .disabled(model.saving)
                 Button {
                     if model.cropMode { model.stopCrop() } else { model.startCrop() }
                 } label: {
                     Label("Recortar", systemImage: "crop")
                 }
                 .buttonStyle(QuietButton(active: model.cropMode))
-                .disabled(model.preview == nil || model.saving)
+                .disabled(model.saving)
                 .help("Recortar (⌘K)")
-                Menu {
-                    Button("Abrir imagem…", action: model.chooseImage)
-                    Button("Atualizar pasta", action: model.refresh)
-                        .disabled(model.folder == nil)
-                    Divider()
-                    Button("Girar à direita") { model.rotate(1) }
-                        .disabled(model.preview == nil || model.saving)
-                    Button("Salvar cópia…", action: model.saveCopy)
-                        .disabled(model.preview == nil || model.saving)
-                    Button("Mostrar no Finder", action: model.reveal)
-                        .disabled(model.folder == nil)
-                } label: {
-                    Image(systemName: "ellipsis").font(.system(size: 15, weight: .medium))
-                        .frame(width: 26, height: 27)
+                ToolIcon("info.circle", label: "Informações da imagem", active: showingInfo, width: 28) {
+                    showingInfo.toggle()
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .accessibilityLabel("Mais ações")
+                .popover(isPresented: $showingInfo) { imageInfo }
             }
-            .padding(.trailing, 15)
+
+            Menu {
+                Button("Abrir imagem…", action: model.chooseImage)
+                Button("Atualizar pasta", action: model.refresh)
+                    .disabled(model.folder == nil)
+                Divider()
+                Button("Girar à direita") { model.rotate(1) }
+                    .disabled(model.preview == nil || model.saving)
+                Button("Salvar cópia…", action: model.saveCopy)
+                    .disabled(model.preview == nil || model.saving)
+                Button("Mostrar no Finder", action: model.reveal)
+                    .disabled(model.folder == nil)
+            } label: {
+                Image(systemName: "ellipsis").font(.system(size: 14, weight: .medium))
+                    .frame(width: 24, height: 26)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel("Mais ações")
         }
-        .frame(height: 52)
+        .padding(.leading, 81)
+        .padding(.trailing, 9)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(chrome)
+        .overlay(alignment: .bottom) { line.allowsHitTesting(false) }
+    }
+
+    private var imageTitle: some View {
+        HStack(spacing: 8) {
+            if let current = model.current {
+                Text(current.name)
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(current.name)
+                    .accessibilityAddTraits(.isHeader)
+                if let index = model.currentIndex {
+                    Text("\(index + 1)/\(model.visibleEntries.count)")
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(muted)
+                        .fixedSize()
+                        .accessibilityLabel("Imagem \(index + 1) de \(model.visibleEntries.count)")
+                }
+            } else {
+                Text(model.folder?.lastPathComponent.nonEmpty ?? "Lume")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(muted)
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    private var zoomControls: some View {
+        HStack(spacing: 0) {
+            ToolIcon("arrow.up.left.and.arrow.down.right", label: "Ajustar à janela (⌘0)", active: model.isFit, width: 27) {
+                model.changeCamera(.fit)
+            }
+            ToolIcon("minus", label: "Diminuir zoom (⌘−)", width: 25) { model.changeCamera(.farther) }
+            Button {
+                model.changeCamera(!model.isFit && model.zoom == 1 ? .fit : .actual)
+            } label: {
+                Text(model.zoom.map { "\(Int(($0 * 100).rounded()))%" } ?? "—")
+                    .monospacedDigit()
+                    .frame(minWidth: 32)
+            }
+            .buttonStyle(QuietButton(inset: 3))
+            .help("Alternar tamanho real e ajuste à janela (⌘1 / ⌘0)")
+            ToolIcon("plus", label: "Aumentar zoom (⌘+)", width: 25) { model.changeCamera(.closer) }
+        }
+        .fixedSize()
+    }
+
+    private var imageInfo: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let preview = model.preview, let current = model.current {
+                Text(current.name)
+                    .font(.system(size: 12, weight: .semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                Divider()
+                LabeledContent("Dimensões", value: "\(Int(model.orientedSize.width)) × \(Int(model.orientedSize.height)) px")
+                LabeledContent("Formato", value: preview.format)
+                if let bytes = current.bytes {
+                    LabeledContent("Tamanho", value: ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))
+                }
+            }
+        }
+        .font(.system(size: 12))
+        .frame(width: 240)
+        .padding(13)
     }
 
     private var workspace: some View {
-        ZStack {
+        let insets = viewportInsets
+        return ZStack {
             Rectangle()
                 .fill(RadialGradient(colors: [Color(hex: 0x1C1D23), Color(hex: 0x121317)],
                                      center: .center, startRadius: 20, endRadius: 600))
             if let entry = model.current, let preview = model.preview {
-                ImageCanvas(model: model, entry: entry, preview: preview)
+                ImageCanvas(model: model, entry: entry, preview: preview, insets: insets)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityLabel(entry.name)
-            } else if model.opening || (model.current != nil && !model.previewFailed) {
-                ProgressView()
-                    .controlSize(.small)
-                    .accessibilityLabel("Carregando imagem")
-            } else if model.previewFailed {
-                message(icon: "exclamationmark.triangle", title: "Imagem indisponível",
-                        detail: "Não foi possível ler o arquivo selecionado.")
-            } else if model.folder == nil {
-                welcome
-            } else if model.entries.isEmpty {
-                message(icon: "photo.on.rectangle", title: "Nenhuma imagem na pasta",
-                        detail: "Nenhuma imagem compatível foi encontrada.", action: model.chooseFolder)
             } else {
-                message(icon: "magnifyingglass", title: "Nenhuma imagem encontrada",
-                        detail: "Experimente outro nome ou extensão.")
+                placeholder
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.top, insets.top)
+                    .padding(.leading, insets.left)
             }
             if model.opening && model.preview != nil {
-                ProgressView().controlSize(.small).padding(12)
+                ProgressView().controlSize(.small).padding(10)
                     .background(chrome, in: RoundedRectangle(cornerRadius: 8))
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                    .padding(12)
+                    .padding(.trailing, 10)
+                    .padding(.top, toolbarHeight + 9)
+                    .allowsHitTesting(false)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var placeholder: some View {
+        if model.opening || (model.current != nil && !model.previewFailed) {
+            ProgressView()
+                .controlSize(.small)
+                .accessibilityLabel("Carregando imagem")
+        } else if model.previewFailed {
+            message(icon: "exclamationmark.triangle", title: "Imagem indisponível",
+                    detail: "Não foi possível ler o arquivo selecionado.")
+        } else if model.folder == nil {
+            welcome
+        } else if model.entries.isEmpty {
+            message(icon: "photo.on.rectangle", title: "Nenhuma imagem na pasta",
+                    detail: "Nenhuma imagem compatível foi encontrada.", action: model.chooseFolder)
+        } else {
+            message(icon: "magnifyingglass", title: "Nenhuma imagem encontrada",
+                    detail: "Experimente outro nome ou extensão.")
         }
     }
 
@@ -228,85 +315,46 @@ struct ViewerView: View {
     private var cropBar: some View {
         let crop = model.cropPixels
         return VStack(spacing: 0) {
-            line
-            HStack(spacing: 10) {
-                Label("Proporção", systemImage: "aspectratio")
+            HStack(spacing: 6) {
+                Image(systemName: "aspectratio")
                     .foregroundStyle(muted)
-                    .font(.system(size: 11, weight: .medium))
-                    .padding(.trailing, 1)
+                    .font(.system(size: 12, weight: .medium))
+                    .help("Proporção do recorte")
+                    .accessibilityLabel("Proporção do recorte")
                 HStack(spacing: 2) {
                     ForEach(CropRatio.allCases) { ratio in
                         Button(ratio.rawValue) { model.setRatio(ratio) }
-                            .buttonStyle(QuietButton(active: model.cropRatio == ratio))
+                            .buttonStyle(QuietButton(active: model.cropRatio == ratio, inset: 6))
                             .accessibilityAddTraits(model.cropRatio == ratio ? .isSelected : [])
                     }
                 }
+                .fixedSize(horizontal: true, vertical: false)
                 Spacer(minLength: 4)
                 Text("\(Int(crop.width)) × \(Int(crop.height)) px")
                     .font(.system(size: 11, weight: .medium, design: .monospaced))
                     .foregroundStyle(muted)
-                ToolIcon("arrow.counterclockwise", label: "Redefinir recorte") { model.resetCrop() }
+                    .lineLimit(1)
+                ToolIcon("arrow.counterclockwise", label: "Redefinir recorte", width: 27) { model.resetCrop() }
                 Button("Cancelar", action: model.stopCrop)
-                    .buttonStyle(QuietButton())
+                    .buttonStyle(QuietButton(inset: 6))
+                    .fixedSize()
                     .help("Cancelar recorte (Esc)")
                 Button(action: model.saveCopy) {
                     Label(model.saving ? "Salvando…" : "Salvar cópia", systemImage: "checkmark")
                 }
                 .buttonStyle(AccentButton())
+                .fixedSize()
                 .disabled(model.saving || crop.isEmpty)
             }
-            .padding(.horizontal, 13)
-            .frame(minHeight: 53)
+            .padding(.horizontal, 10)
+            .frame(height: cropBarHeight)
             .background(chrome)
+            .overlay(alignment: .top) { line.allowsHitTesting(false) }
         }
     }
 
-    private var statusBar: some View {
-        HStack(spacing: 10) {
-            if let preview = model.preview {
-                Label("\(Int(model.orientedSize.width)) × \(Int(model.orientedSize.height)) px", systemImage: "photo")
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                Text(preview.format)
-                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 4))
-                if let bytes = model.current?.bytes {
-                    Text(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                }
-            } else {
-                Text(model.folder == nil ? "Nenhuma pasta aberta" : "\(model.entries.count) \(model.entries.count == 1 ? "imagem" : "imagens")")
-                    .font(.system(size: 11))
-            }
-            Spacer()
-            if let notice = model.notice {
-                Label(notice, systemImage: "checkmark.circle")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(accent)
-            }
-            Spacer()
-            HStack(spacing: 4) {
-                Button("Ajustar") { model.changeCamera(.fit) }
-                    .buttonStyle(QuietButton(active: model.isFit))
-                    .help("Ajustar à janela (⌘0)")
-                Button("100%") { model.changeCamera(.actual) }
-                    .buttonStyle(QuietButton(active: !model.isFit && model.zoom == 1))
-                    .help("Tamanho real (⌘1)")
-                Rectangle().fill(divider).frame(width: 1, height: 14).padding(.horizontal, 3)
-                ToolIcon("minus", label: "Diminuir zoom (⌘−)", width: 25) { model.changeCamera(.farther) }
-                Text(model.zoom.map { "\(Int(($0 * 100).rounded()))%" } ?? "—")
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .frame(minWidth: 42)
-                    .accessibilityLabel("Zoom \(model.zoom.map { "\(Int(($0 * 100).rounded())) por cento" } ?? "indisponível")")
-                ToolIcon("plus", label: "Aumentar zoom (⌘+)", width: 25) { model.changeCamera(.closer) }
-            }
-            .disabled(model.preview == nil)
-        }
-        .foregroundStyle(muted)
-        .padding(.leading, 14)
-        .padding(.trailing, 12)
-        .frame(height: 37)
+    private var toolSeparator: some View {
+        Rectangle().fill(divider).frame(width: 1, height: 14).padding(.horizontal, 2)
     }
 
     private var line: some View { Rectangle().fill(divider).frame(height: 1) }
@@ -318,28 +366,25 @@ private struct FolderSidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 10) {
-                Image(systemName: "folder.fill")
-                    .font(.system(size: 18, weight: .regular))
-                    .foregroundStyle(accent)
-                    .frame(width: 32, height: 32)
-                    .background(accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+            HStack(spacing: 6) {
+                Image(systemName: "folder")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(muted)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(model.folder?.lastPathComponent.nonEmpty ?? (model.folder == nil ? "Biblioteca" : "/"))
-                        .font(.system(size: 13, weight: .semibold))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .help(model.folder?.path ?? "Biblioteca")
-                    Text(model.folder == nil ? "Aguardando uma pasta" : imageCount)
-                        .font(.system(size: 11))
-                        .foregroundStyle(muted)
-                }
-                Spacer(minLength: 0)
+                Text(model.folder?.lastPathComponent.nonEmpty ?? "/")
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(model.folder?.path ?? "/")
+                Spacer(minLength: 2)
+                Text(imageCount)
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(muted)
+                    .fixedSize()
+                    .help("\(model.entries.count) imagens na pasta")
             }
-            .padding(.horizontal, 13)
-            .padding(.top, 14)
-            .padding(.bottom, 13)
+            .padding(.horizontal, 10)
+            .frame(height: 31)
 
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(secondary).accessibilityHidden(true)
@@ -353,46 +398,46 @@ private struct FolderSidebar: View {
                 }
             }
             .font(.system(size: 11, weight: .medium))
-            .padding(.horizontal, 9)
-            .frame(height: 29)
+            .padding(.horizontal, 7)
+            .frame(height: 25)
             .background(Color.black.opacity(0.17), in: RoundedRectangle(cornerRadius: 6))
             .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(searchFocused ? accent.opacity(0.63) : divider) }
-            .padding(.horizontal, 13)
-            .disabled(model.folder == nil || model.cropMode)
-            .onChange(of: model.searchRequest) { _, _ in searchFocused = true }
-
-            if model.folder != nil {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(spacing: 3) {
-                            ForEach(model.visibleEntries) { entry in
-                                ThumbnailRow(entry: entry, selected: entry.url == model.current?.url) {
-                                    searchFocused = false
-                                    model.select(entry)
-                                }
-                                .id(entry.url)
-                            }
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 8)
-                    }
-                    .defaultScrollAnchor(.top)
-                    .disabled(model.cropMode)
-                    .onChange(of: model.current?.url, initial: true) { _, url in
-                        if let url { proxy.scrollTo(url) }
-                    }
-                }
-                .padding(.top, 4)
+            .padding(.horizontal, 8)
+            .disabled(model.cropMode)
+            .task(id: model.searchRequest) {
+                guard model.searchRequest != nil else { return }
+                searchFocused = true
+                model.finishSearchRequest()
             }
-            Spacer(minLength: 0)
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(model.visibleEntries) { entry in
+                            ThumbnailRow(entry: entry, selected: entry.url == model.current?.url) {
+                                searchFocused = false
+                                model.select(entry)
+                            }
+                            .id(entry.url)
+                        }
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+                }
+                .defaultScrollAnchor(.top)
+                .disabled(model.cropMode)
+                .onChange(of: model.current?.url, initial: true) { _, url in
+                    if let url { proxy.scrollTo(url) }
+                }
+            }
+            .padding(.top, 3)
         }
         .frame(maxHeight: .infinity, alignment: .topLeading)
     }
 
     private var imageCount: String {
         let count = model.entries.count
-        let countLabel = "\(count) \(count == 1 ? "imagem" : "imagens")"
-        return model.filter.isEmpty ? countLabel : "\(model.visibleEntries.count) de \(countLabel)"
+        return model.filter.isEmpty ? count.formatted() : "\(model.visibleEntries.count)/\(count)"
     }
 }
 
@@ -409,7 +454,7 @@ private struct ThumbnailRow: View {
 
     var body: some View {
         Button(action: select) {
-            HStack(spacing: 9) {
+            HStack(spacing: 7) {
                 ZStack {
                     Color(hex: 0x15161A)
                     if let thumbnail {
@@ -421,29 +466,21 @@ private struct ThumbnailRow: View {
                             .accessibilityHidden(true)
                     }
                 }
-                .frame(width: 47, height: 36)
+                .frame(width: 37, height: 28)
                 .clipShape(RoundedRectangle(cornerRadius: 4))
                 .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(entry.url.deletingPathExtension().lastPathComponent)
-                        .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .foregroundStyle(selected ? accent : .white.opacity(0.88))
-                    if let thumbnail {
-                        Text("\(thumbnail.format)  ·  \(Int(thumbnail.pixels.width)) × \(Int(thumbnail.pixels.height))")
-                            .font(.system(size: 10, design: .monospaced))
-                            .lineLimit(1)
-                            .foregroundStyle(muted)
-                    }
-                }
+                Text(entry.url.deletingPathExtension().lastPathComponent)
+                    .font(.system(size: 12, weight: selected ? .medium : .regular))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .foregroundStyle(selected ? accent : .white.opacity(0.88))
                 Spacer(minLength: 0)
                 if selected {
                     Circle().fill(accent).frame(width: 4, height: 4).padding(.trailing, 2)
                 }
             }
-            .padding(.horizontal, 7)
-            .frame(height: 46)
+            .padding(.horizontal, 5)
+            .frame(height: 34)
             .contentShape(Rectangle())
             .background(selected ? accent.opacity(0.11) : Color.white.opacity(hovered ? 0.054 : 0),
                         in: RoundedRectangle(cornerRadius: 7))
@@ -540,10 +577,29 @@ private struct AccentButton: ButtonStyle {
 }
 
 private struct WindowDragSurface: NSViewRepresentable {
+    let showsButtons: Bool
+
     func makeNSView(context: Context) -> DragView { DragView() }
-    func updateNSView(_ nsView: DragView, context: Context) {}
+    func updateNSView(_ nsView: DragView, context: Context) { nsView.showsButtons = showsButtons }
 
     final class DragView: NSView {
         override var mouseDownCanMoveWindow: Bool { true }
+
+        var showsButtons = true {
+            didSet {
+                if showsButtons != oldValue { updateButtons() }
+            }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            updateButtons()
+        }
+
+        private func updateButtons() {
+            for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                window?.standardWindowButton(button)?.isHidden = !showsButtons
+            }
+        }
     }
 }

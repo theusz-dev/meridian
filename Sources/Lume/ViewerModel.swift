@@ -29,9 +29,10 @@ final class ViewerModel: ObservableObject {
     @Published private(set) var camera = CameraCommand(action: .fit)
     @Published private(set) var zoom: CGFloat?
     @Published private(set) var isFit = true
+    @Published private(set) var isPhotoOnly = false
     @Published private(set) var notice: String?
-    @Published var sidebarVisible = true
-    @Published var searchRequest = UUID()
+    @Published private(set) var sidebarVisible = true
+    @Published private(set) var searchRequest: UUID?
     @Published var filter = "" {
         didSet { applyFilter() }
     }
@@ -45,6 +46,7 @@ final class ViewerModel: ObservableObject {
     private var noticeTask: Task<Void, Never>?
     private var detailLimit = 0
     private var pendingDetailLimit = 0
+    private var keepToolsVisible = false
 
     var canGoBack: Bool {
         guard let currentIndex else { return false }
@@ -136,8 +138,28 @@ final class ViewerModel: ObservableObject {
 
     func showSearch() {
         guard folder != nil, !cropMode else { return }
+        if isPhotoOnly { revealTools() }
         sidebarVisible = true
         searchRequest = UUID()
+    }
+
+    func finishSearchRequest() {
+        searchRequest = nil
+    }
+
+    func toggleSidebar() {
+        guard folder != nil else { return }
+        if isPhotoOnly {
+            revealTools()
+            sidebarVisible = true
+        } else {
+            sidebarVisible.toggle()
+        }
+    }
+
+    private func revealTools() {
+        keepToolsVisible = true
+        isPhotoOnly = false
     }
 
     func select(_ entry: ImageEntry?, force: Bool = false) {
@@ -187,12 +209,15 @@ final class ViewerModel: ObservableObject {
         }
     }
 
-    func cameraChanged(zoom: CGFloat, fits: Bool, desiredPixels: Int, entry: URL) {
+    func cameraChanged(zoom: CGFloat, fits: Bool, fillsWindow: Bool = false, desiredPixels: Int, entry: URL) {
         guard entry == current?.url, let preview else { return }
         if Int(((self.zoom ?? 0) * 100).rounded()) != Int((zoom * 100).rounded()) || self.zoom == nil {
             self.zoom = zoom
         }
         if isFit != fits { isFit = fits }
+        if !fillsWindow { keepToolsVisible = false }
+        let photoOnly = !fits && fillsWindow && !cropMode && !keepToolsVisible
+        if isPhotoOnly != photoOnly { isPhotoOnly = photoOnly }
         let original = Int(max(preview.pixels.width, preview.pixels.height))
         let needed = min(desiredPixels, original)
         let available = max(preview.image.width, preview.image.height)
@@ -212,6 +237,10 @@ final class ViewerModel: ObservableObject {
     }
 
     func changeCamera(_ action: CameraAction) {
+        if action == .fit {
+            keepToolsVisible = false
+            if isPhotoOnly { isPhotoOnly = false }
+        }
         camera = CameraCommand(action: action)
     }
 

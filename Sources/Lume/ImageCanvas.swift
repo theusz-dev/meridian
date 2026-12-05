@@ -5,23 +5,24 @@ struct ImageCanvas: NSViewRepresentable {
     @ObservedObject var model: ViewerModel
     let entry: ImageEntry
     let preview: ImagePreview
+    let insets: NSEdgeInsets
 
     func makeNSView(context: Context) -> RasterView { RasterView() }
 
     func updateNSView(_ view: RasterView, context: Context) {
         view.onCrop = { [weak model] rect in model?.updateCrop(rect) }
-        view.onCamera = { [weak model] zoom, fits, desiredPixels, entry in
-            model?.cameraChanged(zoom: zoom, fits: fits, desiredPixels: desiredPixels, entry: entry)
+        view.onCamera = { [weak model] zoom, fits, fillsWindow, desiredPixels, entry in
+            model?.cameraChanged(zoom: zoom, fits: fits, fillsWindow: fillsWindow, desiredPixels: desiredPixels, entry: entry)
         }
         view.update(entry: entry.url, preview: preview, turns: model.turns,
                     crop: model.cropMode ? model.cropRect : nil, ratio: model.normalizedCropRatio,
-                    command: model.camera)
+                    command: model.camera, insets: insets)
     }
 }
 
 final class RasterView: NSView {
     var onCrop: ((CGRect) -> Void)?
-    var onCamera: ((CGFloat, Bool, Int, URL) -> Void)?
+    var onCamera: ((CGFloat, Bool, Bool, Int, URL) -> Void)?
 
     private enum Drag {
         case pan
@@ -40,6 +41,7 @@ final class RasterView: NSView {
     private var dragStart: CGPoint?
     private var cameraScale: CGFloat?
     private var offset = CGPoint.zero
+    private var insets = NSEdgeInsets()
     private var cameraReportPending = false
 
     override var isFlipped: Bool { true }
@@ -52,11 +54,17 @@ final class RasterView: NSView {
         return turns.isMultiple(of: 2) ? preview.pixels : CGSize(width: preview.pixels.height, height: preview.pixels.width)
     }
 
+    private var viewport: CGRect {
+        CGRect(x: bounds.minX + insets.left, y: bounds.minY + insets.top,
+               width: max(0, bounds.width - insets.left - insets.right),
+               height: max(0, bounds.height - insets.top - insets.bottom))
+    }
+
     private var fitScale: CGFloat {
         guard size.width > 0, size.height > 0 else { return 1 }
-        let inset: CGFloat = crop == nil ? 29 : 34
-        let width = max(bounds.width - 2 * inset, 1)
-        let height = max(bounds.height - 2 * inset, 1)
+        let inset: CGFloat = crop == nil ? 14 : 26
+        let width = max(viewport.width - 2 * inset, 1)
+        let height = max(viewport.height - 2 * inset, 1)
         return min(1, width * backing / size.width, height * backing / size.height)
     }
 
@@ -65,23 +73,32 @@ final class RasterView: NSView {
     private var rasterFrame: CGRect {
         let width = size.width * scale / backing
         let height = size.height * scale / backing
-        return CGRect(x: (bounds.width - width) / 2 + offset.x,
-                      y: (bounds.height - height) / 2 + offset.y, width: width, height: height)
+        return CGRect(x: viewport.midX - width / 2 + offset.x,
+                      y: viewport.midY - height / 2 + offset.y, width: width, height: height)
     }
 
-    func update(entry: URL, preview: ImagePreview, turns: Int, crop: CGRect?, ratio: CGFloat?, command: CameraCommand) {
+    func update(entry: URL, preview: ImagePreview, turns: Int, crop: CGRect?, ratio: CGFloat?,
+                command: CameraCommand, insets: NSEdgeInsets) {
+        let previousViewport = viewport
         if self.entry != entry {
             self.entry = entry
             cameraScale = nil
             offset = .zero
         }
+        self.insets = insets
         self.preview = preview
         self.turns = turns
         self.crop = crop
         self.ratio = ratio
+        if cameraScale != nil, previousViewport != viewport {
+            // Keep the same part of the photo in place when the controls appear or disappear.
+            offset.x += previousViewport.midX - viewport.midX
+            offset.y += previousViewport.midY - viewport.midY
+            clampOffset()
+        }
         if commandID != command.id {
             commandID = command.id
-            let center = CGPoint(x: bounds.midX, y: bounds.midY)
+            let center = CGPoint(x: viewport.midX, y: viewport.midY)
             switch command.action {
             case .fit:
                 cameraScale = nil
@@ -114,7 +131,9 @@ final class RasterView: NSView {
         guard let preview, let context = NSGraphicsContext.current?.cgContext else { return }
         let imageFrame = rasterFrame
         context.saveGState()
-        if imageFrame.width < bounds.width, imageFrame.height < bounds.height {
+        context.clip(to: viewport)
+        context.saveGState()
+        if imageFrame.width < viewport.width, imageFrame.height < viewport.height {
             context.setShadow(offset: CGSize(width: 0, height: -4), blur: 19, color: NSColor.black.withAlphaComponent(0.65).cgColor)
         }
         context.interpolationQuality = scale > 2 ? .none : .high
@@ -126,6 +145,7 @@ final class RasterView: NSView {
         context.draw(preview.image, in: CGRect(x: -width / 2, y: -height / 2, width: width, height: height))
         context.restoreGState()
         if let crop { drawCrop(crop, imageFrame: imageFrame, in: context) }
+        context.restoreGState()
     }
 
     private func drawCrop(_ rect: CGRect, imageFrame: CGRect, in context: CGContext) {
@@ -249,8 +269,8 @@ final class RasterView: NSView {
     private func zoom(to value: CGFloat, around anchor: CGPoint) {
         let next = max(min(fitScale, 0.05), min(12, value))
         let relative = next / scale
-        offset.x = (offset.x - anchor.x + bounds.midX) * relative + anchor.x - bounds.midX
-        offset.y = (offset.y - anchor.y + bounds.midY) * relative + anchor.y - bounds.midY
+        offset.x = (offset.x - anchor.x + viewport.midX) * relative + anchor.x - viewport.midX
+        offset.y = (offset.y - anchor.y + viewport.midY) * relative + anchor.y - viewport.midY
         cameraScale = next
         clampOffset()
         redraw()
@@ -265,8 +285,8 @@ final class RasterView: NSView {
 
     private func clampOffset() {
         let imageFrame = rasterFrame
-        let limitX = max(0, (imageFrame.width - bounds.width) / 2)
-        let limitY = max(0, (imageFrame.height - bounds.height) / 2)
+        let limitX = max(0, (imageFrame.width - viewport.width) / 2)
+        let limitY = max(0, (imageFrame.height - viewport.height) / 2)
         offset.x = min(limitX, max(-limitX, offset.x))
         offset.y = min(limitY, max(-limitY, offset.y))
     }
@@ -280,7 +300,9 @@ final class RasterView: NSView {
             self.cameraReportPending = false
             guard let entry = self.entry, self.bounds.width > 0, self.bounds.height > 0 else { return }
             let desiredPixels = Int(min(6144, ceil(max(self.size.width, self.size.height) * min(self.scale, 1))))
-            self.onCamera?(self.scale, self.cameraScale == nil, desiredPixels, entry)
+            let frame = self.rasterFrame
+            let fillsWindow = frame.width >= self.bounds.width && frame.height >= self.bounds.height
+            self.onCamera?(self.scale, self.cameraScale == nil, fillsWindow, desiredPixels, entry)
         }
     }
 

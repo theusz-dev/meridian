@@ -20,10 +20,12 @@ Abra uma pasta ou arraste uma imagem para a janela. Ao abrir um arquivo, o Lume 
 | Aumentar ou diminuir zoom | ⌘+ ou ⌘− |
 | Girar à esquerda ou à direita | ⌘L ou ⇧⌘L |
 | Recortar | ⌘K |
-| Cancelar recorte | Esc |
+| Cancelar recorte ou sair do modo só imagem | Esc |
 | Salvar cópia | ⇧⌘S |
 
 Use a pinça do trackpad ou a roda do mouse para ampliar. Quando a imagem estiver ampliada, arraste para mover. No recorte, arraste os cantos para redimensionar ou arraste a área selecionada para movê-la.
+
+Quando o zoom preenche toda a janela, o Lume mostra só a imagem. Leve o cursor ao topo para acessar as ferramentas ou pressione Esc para ajustar a imagem e voltar à interface. O botão de informações reúne as dimensões, o formato e o tamanho do arquivo.
 
 O recorte e o giro podem ser exportados em PNG ou JPEG, na resolução da imagem de origem. O Lume preserva o arquivo original. Formatos como GIF e TIFF de múltiplas páginas são exibidos como imagem estática.
 
