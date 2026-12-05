@@ -1,0 +1,371 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+enum CameraAction {
+    case fit, actual, closer, farther
+}
+
+struct CameraCommand {
+    let id = UUID()
+    let action: CameraAction
+}
+
+@MainActor
+final class ViewerModel: ObservableObject {
+    @Published private(set) var folder: URL?
+    @Published private(set) var entries: [ImageEntry] = []
+    @Published private(set) var visibleEntries: [ImageEntry] = []
+    @Published private(set) var current: ImageEntry?
+    @Published private(set) var currentIndex: Int?
+    @Published private(set) var preview: ImagePreview?
+    @Published private(set) var opening = false
+    @Published private(set) var previewFailed = false
+    @Published private(set) var turns = 0
+    @Published private(set) var cropMode = false
+    @Published private(set) var cropRect = CropGeometry.initial
+    @Published private(set) var cropRatio: CropRatio = .free
+    @Published private(set) var saving = false
+    @Published private(set) var camera = CameraCommand(action: .fit)
+    @Published private(set) var zoom: CGFloat?
+    @Published private(set) var isFit = true
+    @Published private(set) var notice: String?
+    @Published var sidebarVisible = true
+    @Published var searchRequest = UUID()
+    @Published var filter = "" {
+        didSet { applyFilter() }
+    }
+
+    private var positions: [URL: Int] = [:]
+    private var rotations: [URL: Int] = [:]
+    private var folderTask: Task<Void, Never>?
+    private var previewTask: Task<Void, Never>?
+    private var detailTask: Task<Void, Never>?
+    private var prefetchTask: Task<Void, Never>?
+    private var noticeTask: Task<Void, Never>?
+    private var detailLimit = 0
+    private var pendingDetailLimit = 0
+
+    var canGoBack: Bool {
+        guard let currentIndex else { return false }
+        return !cropMode && currentIndex > 0
+    }
+
+    var canGoForward: Bool {
+        guard let currentIndex else { return false }
+        return !cropMode && currentIndex + 1 < visibleEntries.count
+    }
+
+    var orientedSize: CGSize {
+        guard let size = preview?.pixels else { return .zero }
+        return turns.isMultiple(of: 2) ? size : CGSize(width: size.height, height: size.width)
+    }
+
+    var cropPixels: CGRect {
+        CropGeometry.pixelRect(cropRect, size: orientedSize, ratio: cropRatio)
+    }
+
+    var normalizedCropRatio: CGFloat? {
+        let size = orientedSize
+        guard let ratio = cropRatio.aspect, size.width > 0 else { return nil }
+        return ratio * size.height / size.width
+    }
+
+    func chooseFolder() {
+        choose(onlyFolders: true)
+    }
+
+    func chooseImage() {
+        choose(onlyFolders: false)
+    }
+
+    private func choose(onlyFolders: Bool) {
+        guard let window = NSApp.keyWindow, window.attachedSheet == nil else { return }
+        let panel = NSOpenPanel()
+        panel.title = onlyFolders ? "Abrir pasta de imagens" : "Abrir imagem"
+        panel.prompt = "Abrir"
+        panel.canChooseDirectories = onlyFolders
+        panel.canChooseFiles = !onlyFolders
+        panel.directoryURL = folder
+        if !onlyFolders { panel.allowedContentTypes = [.image] }
+        panel.beginSheetModal(for: window) { [weak self] result in
+            if result == .OK, let url = panel.url { self?.open(url) }
+        }
+    }
+
+    func open(_ url: URL, refreshing: Bool = false) {
+        folderTask?.cancel()
+        opening = true
+        folderTask = Task { [weak self] in
+            let result = await Task.detached(priority: .userInitiated) { Result { try ImageLibrary.read(url) } }.value
+            guard !Task.isCancelled, let self else { return }
+            self.opening = false
+            switch result {
+            case let .success(contents):
+                let sameFolder = self.folder == contents.folder
+                let preferred = contents.selection ?? (refreshing ? self.current?.url : nil)
+                if !sameFolder { self.rotations.removeAll() }
+                self.folder = contents.folder
+                self.entries = contents.images
+                if !refreshing {
+                    self.filter = ""
+                    self.clearNotice()
+                } else {
+                    self.applyFilter(selectImage: false)
+                }
+                let entry = preferred.flatMap { self.positions[$0] }.map { self.visibleEntries[$0] }
+                self.select(entry ?? self.visibleEntries.first, force: !refreshing)
+                if !refreshing { NSDocumentController.shared.noteNewRecentDocumentURL(url) }
+            case let .failure(error):
+                self.showAlert(title: "Não foi possível abrir", message: error.localizedDescription)
+            }
+        }
+    }
+
+    func refresh() {
+        if let folder { open(folder, refreshing: true) }
+    }
+
+    private func applyFilter(selectImage: Bool = true) {
+        let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        visibleEntries = query.isEmpty ? entries : entries.filter { $0.name.localizedStandardContains(query) }
+        positions = Dictionary(uniqueKeysWithValues: visibleEntries.enumerated().map { ($0.element.url, $0.offset) })
+        currentIndex = current.flatMap { positions[$0.url] }
+        if selectImage && currentIndex == nil { select(visibleEntries.first) }
+    }
+
+    func showSearch() {
+        guard folder != nil, !cropMode else { return }
+        sidebarVisible = true
+        searchRequest = UUID()
+    }
+
+    func select(_ entry: ImageEntry?, force: Bool = false) {
+        guard force || current != entry else { return }
+        stopCrop()
+        previewTask?.cancel()
+        detailTask?.cancel()
+        prefetchTask?.cancel()
+        current = entry
+        currentIndex = entry.flatMap { positions[$0.url] }
+        turns = entry.flatMap { rotations[$0.url] } ?? 0
+        previewFailed = false
+        detailLimit = 0
+        pendingDetailLimit = 0
+        zoom = nil
+        changeCamera(.fit)
+        preview = entry.flatMap { ImageCache.shared.existingPreview(for: $0) }
+        guard let entry else { return }
+        if preview != nil {
+            prefetchNeighbors()
+        } else {
+            previewTask = Task { [weak self] in
+                let preview = await ImageCache.shared.preview(for: entry)
+                guard let self, !Task.isCancelled, self.current == entry else { return }
+                self.preview = preview
+                self.previewFailed = preview == nil
+                self.prefetchNeighbors()
+            }
+        }
+    }
+
+    func move(_ offset: Int) {
+        guard let currentIndex, !cropMode, visibleEntries.indices.contains(currentIndex + offset) else { return }
+        select(visibleEntries[currentIndex + offset])
+    }
+
+    private func prefetchNeighbors() {
+        guard let currentIndex else { return }
+        let neighbors = [currentIndex + 1, currentIndex - 1]
+            .filter { visibleEntries.indices.contains($0) }.map { visibleEntries[$0] }
+        prefetchTask?.cancel()
+        prefetchTask = Task(priority: .utility) {
+            for neighbor in neighbors {
+                guard !Task.isCancelled else { return }
+                _ = await ImageCache.shared.preview(for: neighbor, prefetch: true)
+            }
+        }
+    }
+
+    func cameraChanged(zoom: CGFloat, fits: Bool, desiredPixels: Int, entry: URL) {
+        guard entry == current?.url, let preview else { return }
+        if Int(((self.zoom ?? 0) * 100).rounded()) != Int((zoom * 100).rounded()) || self.zoom == nil {
+            self.zoom = zoom
+        }
+        if isFit != fits { isFit = fits }
+        let original = Int(max(preview.pixels.width, preview.pixels.height))
+        let needed = min(desiredPixels, original)
+        let available = max(preview.image.width, preview.image.height)
+        guard needed > available + 32, needed > detailLimit, needed > pendingDetailLimit else { return }
+        let tier = min(original, needed <= 3072 ? 3072 : needed <= 4608 ? 4608 : 6144)
+        guard tier > available, tier > pendingDetailLimit else { return }
+        detailTask?.cancel()
+        pendingDetailLimit = tier
+        guard let current else { return }
+        detailTask = Task { [weak self] in
+            let detail = await ImageCache.shared.detail(for: current, maxPixel: tier)
+            guard let self, !Task.isCancelled, self.current == current else { return }
+            self.pendingDetailLimit = 0
+            self.detailLimit = tier
+            if let detail { self.preview = detail }
+        }
+    }
+
+    func changeCamera(_ action: CameraAction) {
+        camera = CameraCommand(action: action)
+    }
+
+    func rotate(_ delta: Int) {
+        guard preview != nil, let current, !saving else { return }
+        turns = (turns + delta + 4) % 4
+        rotations[current.url] = turns
+        if cropMode {
+            cropRect = CropGeometry.initial
+            setRatio(cropRatio)
+        }
+        changeCamera(.fit)
+    }
+
+    func startCrop() {
+        guard preview != nil, !cropMode, !saving else { return }
+        cropRect = CropGeometry.initial
+        cropRatio = .free
+        cropMode = true
+        changeCamera(.fit)
+    }
+
+    func stopCrop() {
+        if cropMode { cropMode = false }
+    }
+
+    func setRatio(_ ratio: CropRatio) {
+        cropRatio = ratio
+        if let normalizedCropRatio { cropRect = CropGeometry.fitting(CropGeometry.initial, ratio: normalizedCropRatio) }
+    }
+
+    func updateCrop(_ rect: CGRect) {
+        if cropMode && !saving { cropRect = rect }
+    }
+
+    func resetCrop() {
+        cropRect = CropGeometry.initial
+        setRatio(cropRatio)
+    }
+
+    func saveCopy() {
+        guard let current, preview != nil, !saving, let window = NSApp.keyWindow,
+              window.attachedSheet == nil else { return }
+        let rect = cropMode ? cropRect : CropGeometry.full
+        let ratio: CropRatio = cropMode ? cropRatio : .free
+        let turns = turns
+        let panel = NSSavePanel()
+        panel.title = cropMode ? "Salvar recorte" : "Salvar cópia"
+        panel.prompt = "Salvar cópia"
+        panel.directoryURL = current.url.deletingLastPathComponent()
+        let suffix = cropMode ? "recorte" : "cópia"
+        panel.nameFieldStringValue = "\(current.url.deletingPathExtension().lastPathComponent) – \(suffix).png"
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+
+        let accessory = NSStackView()
+        accessory.orientation = .horizontal
+        accessory.spacing = 8
+        accessory.edgeInsets = NSEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)
+        accessory.addArrangedSubview(NSTextField(labelWithString: "Formato"))
+        let picker = NSPopUpButton()
+        picker.addItems(withTitles: CopyFormat.allCases.map(\.rawValue))
+        accessory.addArrangedSubview(picker)
+        let formatController = SaveFormatController(panel: panel, picker: picker)
+        picker.target = formatController
+        picker.action = #selector(SaveFormatController.changeFormat)
+        formatController.changeFormat()
+        panel.accessoryView = accessory
+
+        panel.beginSheetModal(for: window) { [weak self, formatController] result in
+            guard result == .OK, let self, let destination = panel.url else { return }
+            let format = formatController.format
+            self.saving = true
+            Task {
+                let result = await Task.detached(priority: .userInitiated) {
+                    Result { try ImageLibrary.writeCopy(source: current.url, destination: destination, turns: turns,
+                                                       rect: rect, ratio: ratio, format: format) }
+                }.value
+                self.saving = false
+                switch result {
+                case .success:
+                    if self.current == current { self.stopCrop() }
+                    self.showNotice("Cópia salva")
+                    self.refresh()
+                case let .failure(error):
+                    self.showAlert(title: "Não foi possível salvar", message: error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    func reveal() {
+        if let url = current?.url ?? folder { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+    }
+
+    func handleDrop(_ providers: [NSItemProvider]) -> Bool {
+        guard let provider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }) else {
+            return false
+        }
+        _ = provider.loadObject(ofClass: NSURL.self) { [weak self] item, _ in
+            guard let url = item as? URL else { return }
+            Task { @MainActor in self?.open(url) }
+        }
+        return true
+    }
+
+    private func showNotice(_ message: String) {
+        clearNotice()
+        notice = message
+        noticeTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            if !Task.isCancelled { self?.notice = nil }
+        }
+    }
+
+    private func clearNotice() {
+        noticeTask?.cancel()
+        notice = nil
+    }
+
+    private func showAlert(title: String, message: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        if let window = NSApp.keyWindow, window.attachedSheet == nil {
+            alert.beginSheetModal(for: window)
+        } else {
+            alert.runModal()
+        }
+    }
+}
+
+@MainActor
+private final class SaveFormatController: NSObject {
+    private weak var panel: NSSavePanel?
+    private weak var picker: NSPopUpButton?
+
+    var format: CopyFormat {
+        guard let title = picker?.titleOfSelectedItem else { return .png }
+        return CopyFormat(rawValue: title) ?? .png
+    }
+
+    init(panel: NSSavePanel, picker: NSPopUpButton) {
+        self.panel = panel
+        self.picker = picker
+    }
+
+    @objc func changeFormat() {
+        guard let panel else { return }
+        let name = panel.nameFieldStringValue as NSString
+        let stem = ["png", "jpg", "jpeg"].contains(name.pathExtension.lowercased()) ? name.deletingPathExtension : name as String
+        panel.allowedContentTypes = [format.type]
+        if let ext = format.type.preferredFilenameExtension {
+            panel.nameFieldStringValue = "\(stem).\(ext)"
+        }
+    }
+}
