@@ -11,8 +11,15 @@ struct CameraCommand {
     let action: CameraAction
 }
 
+enum OpenWindowPolicy {
+    case reuseEmpty, alwaysNew
+}
+
 @MainActor
 final class ViewerModel: ObservableObject {
+    weak var hostWindow: NSWindow?
+    var onOpenWindows: (([URL], OpenWindowPolicy) -> Void)?
+
     @Published private(set) var folder: URL?
     @Published private(set) var entries: [ImageEntry] = []
     @Published private(set) var visibleEntries: [ImageEntry] = []
@@ -32,6 +39,8 @@ final class ViewerModel: ObservableObject {
     @Published private(set) var isPhotoOnly = false
     @Published private(set) var notice: String?
     @Published private(set) var sidebarVisible = true
+    @Published private(set) var usesSidebarOverlay = false
+    @Published private(set) var sidebarOverlayVisible = false
     @Published private(set) var searchRequest: UUID?
     @Published var filter = "" {
         didSet { applyFilter() }
@@ -47,6 +56,10 @@ final class ViewerModel: ObservableObject {
     private var detailLimit = 0
     private var pendingDetailLimit = 0
     private var keepToolsVisible = false
+
+    var isSidebarShown: Bool {
+        folder != nil && !isPhotoOnly && (usesSidebarOverlay ? sidebarOverlayVisible : sidebarVisible)
+    }
 
     var canGoBack: Bool {
         guard let currentIndex else { return false }
@@ -82,17 +95,27 @@ final class ViewerModel: ObservableObject {
     }
 
     private func choose(onlyFolders: Bool) {
-        guard let window = NSApp.keyWindow, window.attachedSheet == nil else { return }
+        guard let window = hostWindow, window.attachedSheet == nil else { return }
         let panel = NSOpenPanel()
-        panel.title = onlyFolders ? "Abrir pasta de imagens" : "Abrir imagem"
+        panel.title = onlyFolders ? "Abrir pasta de imagens" : "Abrir imagens"
         panel.prompt = "Abrir"
         panel.canChooseDirectories = onlyFolders
         panel.canChooseFiles = !onlyFolders
+        panel.allowsMultipleSelection = !onlyFolders
         panel.directoryURL = folder
         if !onlyFolders { panel.allowedContentTypes = [.image] }
         panel.beginSheetModal(for: window) { [weak self] result in
-            if result == .OK, let url = panel.url { self?.open(url) }
+            guard result == .OK, let self else { return }
+            if onlyFolders {
+                if let url = panel.url { self.open(url) }
+            } else {
+                self.onOpenWindows?(panel.urls, .reuseEmpty)
+            }
         }
+    }
+
+    func openInNewWindow(_ url: URL) {
+        onOpenWindows?([url], .alwaysNew)
     }
 
     func open(_ url: URL, refreshing: Bool = false) {
@@ -139,7 +162,11 @@ final class ViewerModel: ObservableObject {
     func showSearch() {
         guard folder != nil, !cropMode else { return }
         if isPhotoOnly { revealTools() }
-        sidebarVisible = true
+        if usesSidebarOverlay {
+            sidebarOverlayVisible = true
+        } else {
+            sidebarVisible = true
+        }
         searchRequest = UUID()
     }
 
@@ -149,12 +176,23 @@ final class ViewerModel: ObservableObject {
 
     func toggleSidebar() {
         guard folder != nil else { return }
-        if isPhotoOnly {
-            revealTools()
-            sidebarVisible = true
+        let shouldShow = !isSidebarShown
+        if isPhotoOnly { revealTools() }
+        if usesSidebarOverlay {
+            sidebarOverlayVisible = shouldShow
         } else {
-            sidebarVisible.toggle()
+            sidebarVisible = shouldShow
         }
+    }
+
+    func setSidebarOverlay(_ usesOverlay: Bool) {
+        guard usesSidebarOverlay != usesOverlay else { return }
+        usesSidebarOverlay = usesOverlay
+        closeSidebarOverlay()
+    }
+
+    func closeSidebarOverlay() {
+        if sidebarOverlayVisible { sidebarOverlayVisible = false }
     }
 
     private func revealTools() {
@@ -257,6 +295,7 @@ final class ViewerModel: ObservableObject {
 
     func startCrop() {
         guard preview != nil, !cropMode, !saving else { return }
+        closeSidebarOverlay()
         cropRect = CropGeometry.initial
         cropRatio = .free
         cropMode = true
@@ -282,7 +321,7 @@ final class ViewerModel: ObservableObject {
     }
 
     func saveCopy() {
-        guard let current, preview != nil, !saving, let window = NSApp.keyWindow,
+        guard let current, preview != nil, !saving, let window = hostWindow,
               window.attachedSheet == nil else { return }
         let rect = cropMode ? cropRect : CropGeometry.full
         let ratio: CropRatio = cropMode ? cropRatio : .free
@@ -320,6 +359,7 @@ final class ViewerModel: ObservableObject {
                                                        rect: rect, ratio: ratio, format: format) }
                 }.value
                 self.saving = false
+                guard self.hostWindow != nil else { return }
                 switch result {
                 case .success:
                     if self.current == current { self.stopCrop() }
@@ -337,14 +377,40 @@ final class ViewerModel: ObservableObject {
     }
 
     func handleDrop(_ providers: [NSItemProvider]) -> Bool {
-        guard let provider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }) else {
-            return false
-        }
-        _ = provider.loadObject(ofClass: NSURL.self) { [weak self] item, _ in
-            guard let url = item as? URL else { return }
-            Task { @MainActor in self?.open(url) }
+        let fileProviders = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+        guard !fileProviders.isEmpty else { return false }
+        var received = Array<URL?>(repeating: nil, count: fileProviders.count)
+        var outstanding = fileProviders.count
+        for (index, provider) in fileProviders.enumerated() {
+            _ = provider.loadObject(ofClass: NSURL.self) { [weak self] item, _ in
+                let url = item as? URL
+                Task { @MainActor in
+                    received[index] = url
+                    outstanding -= 1
+                    if outstanding == 0 { self?.openDroppedFiles(received.compactMap { $0 }) }
+                }
+            }
         }
         return true
+    }
+
+    private func openDroppedFiles(_ urls: [URL]) {
+        guard hostWindow != nil, let first = urls.first else { return }
+        if urls.count == 1, (try? first.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+            open(first)
+        } else {
+            onOpenWindows?(urls, .reuseEmpty)
+        }
+    }
+
+    func detachWindow() {
+        hostWindow = nil
+        onOpenWindows = nil
+        folderTask?.cancel()
+        previewTask?.cancel()
+        detailTask?.cancel()
+        prefetchTask?.cancel()
+        noticeTask?.cancel()
     }
 
     private func showNotice(_ message: String) {
@@ -362,14 +428,11 @@ final class ViewerModel: ObservableObject {
     }
 
     private func showAlert(title: String, message: String) {
+        guard let window = hostWindow else { return }
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message
-        if let window = NSApp.keyWindow, window.attachedSheet == nil {
-            alert.beginSheetModal(for: window)
-        } else {
-            alert.runModal()
-        }
+        alert.beginSheetModal(for: window)
     }
 }
 

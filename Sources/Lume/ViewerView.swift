@@ -25,44 +25,16 @@ struct ViewerView: View {
     private let sidebarWidth: CGFloat = 182
     private let cropBarHeight: CGFloat = 40
 
-    private var showsSidebar: Bool { model.folder != nil && model.sidebarVisible && !model.isPhotoOnly }
     private var showsToolbar: Bool { !model.isPhotoOnly || hoveringToolbar || showingInfo }
 
-    private var viewportInsets: NSEdgeInsets {
-        NSEdgeInsets(top: model.isPhotoOnly ? 0 : toolbarHeight, left: showsSidebar ? sidebarWidth : 0,
-                     bottom: model.cropMode ? cropBarHeight : 0, right: 0)
-    }
-
     var body: some View {
-        ZStack(alignment: .top) {
-            workspace
-            if showsSidebar {
-                FolderSidebar(model: model)
-                    .frame(width: sidebarWidth)
-                    .background(sidebar)
-                    .overlay(alignment: .trailing) {
-                        Rectangle().fill(divider).frame(width: 1).allowsHitTesting(false)
-                    }
-                    .padding(.top, toolbarHeight)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            }
-            if model.cropMode {
-                cropBar
-                    .padding(.leading, viewportInsets.left)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-            }
-            toolbarSurface
-            if let notice = model.notice {
-                Label(notice, systemImage: "checkmark.circle")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(accent)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 7)
-                    .background(chrome, in: Capsule())
-                    .padding(13)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                    .allowsHitTesting(false)
-            }
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let usesOverlay = width < 760
+            content(width: width, usesOverlay: usesOverlay)
+                .onChange(of: usesOverlay, initial: true) { _, usesOverlay in
+                    model.setSidebarOverlay(usesOverlay)
+                }
         }
         .background(chrome)
         .preferredColorScheme(.dark)
@@ -77,13 +49,58 @@ struct ViewerView: View {
         }
     }
 
-    private var toolbarSurface: some View {
-        ZStack {
-            if showsToolbar {
-                toolbar
-            } else {
-                Color.clear
+    private func content(width: CGFloat, usesOverlay: Bool) -> some View {
+        let sidebarShown = usesOverlay == model.usesSidebarOverlay && model.isSidebarShown
+        let insets = NSEdgeInsets(top: model.isPhotoOnly ? 0 : toolbarHeight,
+                                  left: sidebarShown && !usesOverlay ? sidebarWidth : 0,
+                                  bottom: model.cropMode ? cropBarHeight : 0, right: 0)
+        return ZStack(alignment: .top) {
+            workspace(insets: insets)
+            if sidebarShown {
+                if usesOverlay {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture(perform: model.closeSidebarOverlay)
+                        .accessibilityHidden(true)
+                }
+                FolderSidebar(model: model)
+                    .frame(width: sidebarWidth)
+                    .background(sidebar)
+                    .overlay(alignment: .trailing) {
+                        Rectangle().fill(divider).frame(width: 1).allowsHitTesting(false)
+                    }
+                    .shadow(color: usesOverlay ? .black.opacity(0.4) : .clear, radius: 12, x: 4)
+                    .padding(.top, toolbarHeight)
+                    .padding(.bottom, usesOverlay ? insets.bottom : 0)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
+            if model.cropMode {
+                cropBar(width: width - insets.left)
+                    .padding(.leading, insets.left)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            }
+            toolbarSurface(compact: width < 550, sidebarShown: sidebarShown)
+            if let notice = model.notice {
+                Label(notice, systemImage: "checkmark.circle")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(accent)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 7)
+                    .background(chrome, in: Capsule())
+                    .padding(13)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private func toolbarSurface(compact: Bool, sidebarShown: Bool) -> some View {
+        ZStack {
+            Color.clear
+            toolbar(compact: compact, sidebarShown: sidebarShown)
+                .opacity(showsToolbar ? 1 : 0)
+                .allowsHitTesting(showsToolbar)
+                .accessibilityHidden(!showsToolbar)
         }
         .frame(height: toolbarHeight)
         .contentShape(Rectangle())
@@ -91,49 +108,62 @@ struct ViewerView: View {
         .background(WindowDragSurface(showsButtons: showsToolbar).allowsHitTesting(showsToolbar))
     }
 
-    private var toolbar: some View {
-        HStack(spacing: 4) {
-            ToolIcon("folder", label: "Abrir pasta (⇧⌘O)", width: 28, action: model.chooseFolder)
+    private func toolbar(compact: Bool, sidebarShown: Bool) -> some View {
+        HStack(spacing: compact ? 3 : 4) {
+            ToolIcon("folder", label: "Abrir pasta (⇧⌘O)", width: compact ? 25 : 28, action: model.chooseFolder)
             if model.folder != nil {
-                ToolIcon("sidebar.left", label: showsSidebar ? "Ocultar barra lateral" : "Mostrar barra lateral",
-                         active: showsSidebar, width: 28, action: model.toggleSidebar)
+                ToolIcon("sidebar.left", label: sidebarShown ? "Ocultar imagens da pasta" : "Mostrar imagens da pasta",
+                         active: sidebarShown, width: compact ? 25 : 28, action: model.toggleSidebar)
             }
             if model.current != nil {
-                toolSeparator
-                ToolIcon("chevron.left", label: "Imagem anterior (←)", width: 25) { model.move(-1) }
+                if !compact { toolSeparator }
+                ToolIcon("chevron.left", label: "Imagem anterior (←)", width: compact ? 22 : 25) { model.move(-1) }
                     .disabled(!model.canGoBack)
-                ToolIcon("chevron.right", label: "Próxima imagem (→)", width: 25) { model.move(1) }
+                ToolIcon("chevron.right", label: "Próxima imagem (→)", width: compact ? 22 : 25) { model.move(1) }
                     .disabled(!model.canGoForward)
             }
 
-            imageTitle
-                .padding(.horizontal, 7)
+            imageTitle(showsPosition: !compact)
+                .padding(.horizontal, compact ? 3 : 7)
 
             Spacer(minLength: 5)
             if model.preview != nil {
-                zoomControls
-                toolSeparator
-                ToolIcon("rotate.left", label: "Girar à esquerda (⌘L)", width: 28) { model.rotate(-1) }
+                if compact {
+                    zoomMenu
+                    ToolIcon("crop", label: model.cropMode ? "Cancelar recorte (Esc)" : "Recortar (⌘K)",
+                             active: model.cropMode, width: 26, action: toggleCrop)
+                        .disabled(model.saving)
+                } else {
+                    zoomControls
+                    toolSeparator
+                    ToolIcon("rotate.left", label: "Girar à esquerda (⌘L)", width: 28) { model.rotate(-1) }
+                        .disabled(model.saving)
+                    Button(action: toggleCrop) {
+                        Label("Recortar", systemImage: "crop")
+                    }
+                    .buttonStyle(QuietButton(active: model.cropMode))
                     .disabled(model.saving)
-                Button {
-                    if model.cropMode { model.stopCrop() } else { model.startCrop() }
-                } label: {
-                    Label("Recortar", systemImage: "crop")
+                    .help("Recortar (⌘K)")
+                    ToolIcon("info.circle", label: "Informações da imagem", active: showingInfo, width: 28) {
+                        showingInfo.toggle()
+                    }
                 }
-                .buttonStyle(QuietButton(active: model.cropMode))
-                .disabled(model.saving)
-                .help("Recortar (⌘K)")
-                ToolIcon("info.circle", label: "Informações da imagem", active: showingInfo, width: 28) {
-                    showingInfo.toggle()
-                }
-                .popover(isPresented: $showingInfo) { imageInfo }
             }
 
             Menu {
-                Button("Abrir imagem…", action: model.chooseImage)
+                Button("Abrir imagens…", action: model.chooseImage)
+                if let current = model.current {
+                    Button("Abrir esta imagem em nova janela") { model.openInNewWindow(current.url) }
+                }
                 Button("Atualizar pasta", action: model.refresh)
                     .disabled(model.folder == nil)
                 Divider()
+                if compact {
+                    Button("Informações da imagem") { showingInfo = true }
+                        .disabled(model.preview == nil)
+                    Button("Girar à esquerda") { model.rotate(-1) }
+                        .disabled(model.preview == nil || model.saving)
+                }
                 Button("Girar à direita") { model.rotate(1) }
                     .disabled(model.preview == nil || model.saving)
                 Button("Salvar cópia…", action: model.saveCopy)
@@ -148,6 +178,7 @@ struct ViewerView: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .accessibilityLabel("Mais ações")
+            .popover(isPresented: $showingInfo) { imageInfo }
         }
         .padding(.leading, 81)
         .padding(.trailing, 9)
@@ -156,16 +187,17 @@ struct ViewerView: View {
         .overlay(alignment: .bottom) { line.allowsHitTesting(false) }
     }
 
-    private var imageTitle: some View {
+    private func imageTitle(showsPosition: Bool) -> some View {
         HStack(spacing: 8) {
             if let current = model.current {
-                Text(current.name)
+                Text(showsPosition ? current.name : current.url.deletingPathExtension().lastPathComponent)
                     .font(.system(size: 12, weight: .medium))
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .help(current.name)
+                    .accessibilityLabel(current.name)
                     .accessibilityAddTraits(.isHeader)
-                if let index = model.currentIndex {
+                if showsPosition, let index = model.currentIndex {
                     Text("\(index + 1)/\(model.visibleEntries.count)")
                         .font(.system(size: 10, weight: .medium, design: .monospaced))
                         .foregroundStyle(muted)
@@ -181,6 +213,14 @@ struct ViewerView: View {
         }
     }
 
+    private func toggleCrop() {
+        if model.cropMode {
+            model.stopCrop()
+        } else {
+            model.startCrop()
+        }
+    }
+
     private var zoomControls: some View {
         HStack(spacing: 0) {
             ToolIcon("arrow.up.left.and.arrow.down.right", label: "Ajustar à janela (⌘0)", active: model.isFit, width: 27) {
@@ -190,7 +230,7 @@ struct ViewerView: View {
             Button {
                 model.changeCamera(!model.isFit && model.zoom == 1 ? .fit : .actual)
             } label: {
-                Text(model.zoom.map { "\(Int(($0 * 100).rounded()))%" } ?? "—")
+                Text(zoomPercentage)
                     .monospacedDigit()
                     .frame(minWidth: 32)
             }
@@ -199,6 +239,30 @@ struct ViewerView: View {
             ToolIcon("plus", label: "Aumentar zoom (⌘+)", width: 25) { model.changeCamera(.closer) }
         }
         .fixedSize()
+    }
+
+    private var zoomMenu: some View {
+        Menu {
+            Button("Ajustar à janela") { model.changeCamera(.fit) }
+            Button("Tamanho real") { model.changeCamera(.actual) }
+            Divider()
+            Button("Aumentar zoom") { model.changeCamera(.closer) }
+            Button("Diminuir zoom") { model.changeCamera(.farther) }
+        } label: {
+            HStack(spacing: 3) {
+                Text(zoomPercentage).monospacedDigit()
+                Image(systemName: "chevron.down").font(.system(size: 7, weight: .semibold))
+            }
+            .font(.system(size: 11, weight: .semibold))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel("Zoom, \(zoomPercentage)")
+    }
+
+    private var zoomPercentage: String {
+        model.zoom.map { "\(Int(($0 * 100).rounded()))%" } ?? "—"
     }
 
     private var imageInfo: some View {
@@ -220,9 +284,8 @@ struct ViewerView: View {
         .padding(13)
     }
 
-    private var workspace: some View {
-        let insets = viewportInsets
-        return ZStack {
+    private func workspace(insets: NSEdgeInsets) -> some View {
+        ZStack {
             Rectangle()
                 .fill(RadialGradient(colors: [Color(hex: 0x1C1D23), Color(hex: 0x121317)],
                                      center: .center, startRadius: 20, endRadius: 600))
@@ -268,32 +331,43 @@ struct ViewerView: View {
     }
 
     private var welcome: some View {
+        ViewThatFits(in: .vertical) {
+            welcomeContent(compact: false)
+            welcomeContent(compact: true)
+        }
+    }
+
+    private func welcomeContent(compact: Bool) -> some View {
         VStack(spacing: 0) {
-            WelcomeArtwork()
-                .frame(width: 224, height: 153)
-                .accessibilityHidden(true)
-                .padding(.bottom, 23)
+            if !compact {
+                WelcomeArtwork()
+                    .frame(width: 224, height: 153)
+                    .accessibilityHidden(true)
+                    .padding(.bottom, 23)
+            }
             Text("Abra uma pasta de imagens")
-                .font(.system(size: 26, weight: .semibold))
+                .font(.system(size: compact ? 22 : 26, weight: .semibold))
                 .tracking(-0.65)
+                .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
-            Text("Arraste uma pasta ou uma imagem para começar.")
+            Text("Arraste imagens ou uma pasta para começar.")
                 .font(.system(size: 13))
                 .foregroundStyle(muted)
+                .multilineTextAlignment(.center)
                 .padding(.top, 8)
             Button(action: model.chooseFolder) {
                 Label("Escolher pasta", systemImage: "folder")
                     .padding(.horizontal, 3)
             }
             .buttonStyle(AccentButton())
-            .padding(.top, 22)
-            Button("Abrir uma imagem…", action: model.chooseImage)
+            .padding(.top, compact ? 16 : 22)
+            Button("Abrir imagens…", action: model.chooseImage)
                 .buttonStyle(.plain)
                 .foregroundStyle(muted)
                 .font(.system(size: 12, weight: .medium))
                 .padding(.top, 13)
         }
-        .padding(24)
+        .padding(compact ? 14 : 24)
     }
 
     private func message(icon: String, title: String, detail: String, action: (() -> Void)? = nil) -> some View {
@@ -312,28 +386,18 @@ struct ViewerView: View {
         .padding()
     }
 
-    private var cropBar: some View {
+    private func cropBar(width: CGFloat) -> some View {
         let crop = model.cropPixels
         return VStack(spacing: 0) {
             HStack(spacing: 6) {
-                Image(systemName: "aspectratio")
-                    .foregroundStyle(muted)
-                    .font(.system(size: 12, weight: .medium))
-                    .help("Proporção do recorte")
-                    .accessibilityLabel("Proporção do recorte")
-                HStack(spacing: 2) {
-                    ForEach(CropRatio.allCases) { ratio in
-                        Button(ratio.rawValue) { model.setRatio(ratio) }
-                            .buttonStyle(QuietButton(active: model.cropRatio == ratio, inset: 6))
-                            .accessibilityAddTraits(model.cropRatio == ratio ? .isSelected : [])
-                    }
-                }
-                .fixedSize(horizontal: true, vertical: false)
+                if width < 560 { cropRatioMenu } else { cropRatioButtons }
                 Spacer(minLength: 4)
-                Text("\(Int(crop.width)) × \(Int(crop.height)) px")
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundStyle(muted)
-                    .lineLimit(1)
+                if width >= 432 {
+                    Text("\(Int(crop.width)) × \(Int(crop.height)) px")
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .foregroundStyle(muted)
+                        .lineLimit(1)
+                }
                 ToolIcon("arrow.counterclockwise", label: "Redefinir recorte", width: 27) { model.resetCrop() }
                 Button("Cancelar", action: model.stopCrop)
                     .buttonStyle(QuietButton(inset: 6))
@@ -351,6 +415,45 @@ struct ViewerView: View {
             .background(chrome)
             .overlay(alignment: .top) { line.allowsHitTesting(false) }
         }
+    }
+
+    private var cropRatioButtons: some View {
+        HStack(spacing: 2) {
+            Image(systemName: "aspectratio")
+                .foregroundStyle(muted)
+                .font(.system(size: 12, weight: .medium))
+                .help("Proporção do recorte")
+                .accessibilityLabel("Proporção do recorte")
+                .padding(.trailing, 4)
+            ForEach(CropRatio.allCases) { ratio in
+                Button(ratio.rawValue) { model.setRatio(ratio) }
+                    .buttonStyle(QuietButton(active: model.cropRatio == ratio, inset: 6))
+                    .accessibilityAddTraits(model.cropRatio == ratio ? .isSelected : [])
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var cropRatioMenu: some View {
+        Menu {
+            ForEach(CropRatio.allCases) { ratio in
+                Button {
+                    model.setRatio(ratio)
+                } label: {
+                    if model.cropRatio == ratio {
+                        Label(ratio.rawValue, systemImage: "checkmark")
+                    } else {
+                        Text(ratio.rawValue)
+                    }
+                }
+            }
+        } label: {
+            Label(model.cropRatio.rawValue, systemImage: "aspectratio")
+                .font(.system(size: 11, weight: .medium))
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .accessibilityLabel("Proporção do recorte, \(model.cropRatio.rawValue)")
     }
 
     private var toolSeparator: some View {
@@ -417,6 +520,10 @@ private struct FolderSidebar: View {
                             ThumbnailRow(entry: entry, selected: entry.url == model.current?.url) {
                                 searchFocused = false
                                 model.select(entry)
+                                model.closeSidebarOverlay()
+                            }
+                            .contextMenu {
+                                Button("Abrir em nova janela") { model.openInNewWindow(entry.url) }
                             }
                             .id(entry.url)
                         }

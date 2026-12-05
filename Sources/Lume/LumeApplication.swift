@@ -1,50 +1,41 @@
 import AppKit
-import SwiftUI
 
 @MainActor
 final class LumeApplication: NSObject, NSApplicationDelegate, NSMenuItemValidation {
-    private let model = ViewerModel()
-    private var window: NSWindow?
-    private var pendingURL: URL?
+    private let frameName = "Lume Main Window"
+    private var viewers: [ObjectIdentifier: ViewerWindowController] = [:]
+    private var pendingURLs: [URL] = []
+    private var ready = false
     private var keyMonitor: Any?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMenu()
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1136, height: 733),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-                              backing: .buffered, defer: false)
-        window.title = "Lume"
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
-        window.isMovableByWindowBackground = false
-        window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 760, height: 480)
-        window.backgroundColor = NSColor(srgbRed: 0.12, green: 0.125, blue: 0.14, alpha: 1)
-        window.appearance = NSAppearance(named: .darkAqua)
-        let content = NSHostingView(rootView: ViewerView(model: model))
-        content.safeAreaRegions = []
-        window.contentView = content
-        window.center()
-        window.setFrameAutosaveName("Lume Main Window")
-        window.makeKeyAndOrderFront(nil)
-        self.window = window
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] in self?.handleKey($0) }
-        if let url = pendingURL { model.open(url) }
+        ready = true
+        if pendingURLs.isEmpty {
+            newWindow()
+        } else {
+            openWindows(pendingURLs, policy: .reuseEmpty)
+            pendingURLs.removeAll()
+        }
         NSApp.activate()
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard let url = urls.first else { return }
-        if let window {
-            window.makeKeyAndOrderFront(nil)
-            model.open(url)
+        if ready {
+            openWindows(urls, policy: .reuseEmpty)
         } else {
-            pendingURL = url
+            pendingURLs.append(contentsOf: urls)
         }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { window?.makeKeyAndOrderFront(nil) }
+        if viewers.isEmpty {
+            newWindow()
+        } else if !flag, let window = (activeViewer ?? viewers.values.first)?.window {
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            window.makeKeyAndOrderFront(nil)
+        }
         return true
     }
 
@@ -52,8 +43,69 @@ final class LumeApplication: NSObject, NSApplicationDelegate, NSMenuItemValidati
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
     }
 
+    private func viewer(for window: NSWindow?) -> ViewerWindowController? {
+        window.flatMap { viewers[ObjectIdentifier($0)] }
+    }
+
+    private var activeViewer: ViewerWindowController? {
+        viewer(for: NSApp.keyWindow) ?? viewer(for: NSApp.mainWindow)
+            ?? NSApp.orderedWindows.lazy.compactMap { self.viewer(for: $0) }.first
+    }
+
+    private func makeViewer(relativeTo source: ViewerWindowController?) -> ViewerWindowController {
+        let viewer = ViewerWindowController()
+        let window = viewer.window!
+        viewer.place(relativeTo: source?.window)
+        if viewers.isEmpty {
+            window.setFrameUsingName(frameName)
+            window.setFrameAutosaveName(frameName)
+        }
+        viewer.onClose = { [weak self] window in
+            self?.viewers.removeValue(forKey: ObjectIdentifier(window))
+        }
+        viewer.model.onOpenWindows = { [weak self, weak viewer] urls, policy in
+            guard let viewer else { return }
+            self?.openWindows(urls, policy: policy, relativeTo: viewer)
+        }
+        viewers[ObjectIdentifier(window)] = viewer
+        return viewer
+    }
+
+    private func openWindows(_ urls: [URL], policy: OpenWindowPolicy, relativeTo source: ViewerWindowController? = nil) {
+        var reference = source ?? activeViewer
+        for (index, url) in urls.enumerated() {
+            let viewer: ViewerWindowController
+            if index == 0, policy == .reuseEmpty, let empty = reference,
+               empty.model.folder == nil, !empty.model.opening,
+               source != nil || empty.window?.attachedSheet == nil {
+                viewer = empty
+            } else {
+                viewer = makeViewer(relativeTo: reference)
+            }
+            viewer.model.open(url)
+            viewer.window?.makeKeyAndOrderFront(nil)
+            reference = viewer
+        }
+    }
+
+    private var tilingPair: (primary: NSWindow, other: NSWindow, area: CGRect)? {
+        guard let primary = activeViewer?.window, let screen = primary.screen, canTile(primary),
+              let other = NSApp.orderedWindows.first(where: {
+                  $0 !== primary && viewer(for: $0) != nil && canTile($0)
+              }) else { return nil }
+        let area = screen.visibleFrame
+        guard (area.width - 8) / 2 >= max(primary.minSize.width, other.minSize.width),
+              area.height >= max(primary.minSize.height, other.minSize.height) else { return nil }
+        return (primary, other, area)
+    }
+
+    private func canTile(_ window: NSWindow) -> Bool {
+        window.isVisible && !window.isMiniaturized && !window.styleMask.contains(.fullScreen) && window.attachedSheet == nil
+    }
+
     private func handleKey(_ event: NSEvent) -> NSEvent? {
-        guard event.window === window, window?.attachedSheet == nil else { return event }
+        guard let window = event.window, let model = viewer(for: window)?.model,
+              window.attachedSheet == nil else { return event }
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if modifiers == .command && ["=", "+"].contains(event.charactersIgnoringModifiers ?? ""), model.preview != nil {
             model.changeCamera(.closer)
@@ -68,8 +120,12 @@ final class LumeApplication: NSObject, NSApplicationDelegate, NSMenuItemValidati
                 model.changeCamera(.fit)
                 return nil
             }
+            if model.usesSidebarOverlay && model.isSidebarShown {
+                model.closeSidebarOverlay()
+                return nil
+            }
         }
-        guard modifiers.isEmpty, !(window?.firstResponder is NSTextView) else { return event }
+        guard modifiers.isEmpty, !(window.firstResponder is NSTextView) else { return event }
         switch event.keyCode {
         case 123 where model.canGoBack: model.move(-1)
         case 124 where model.canGoForward: model.move(1)
@@ -94,7 +150,8 @@ final class LumeApplication: NSObject, NSApplicationDelegate, NSMenuItemValidati
         appMenu.addItem(withTitle: "Encerrar Lume", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         let file = section("Arquivo", in: menu)
-        item("Abrir imagem…", #selector(openImage), "o", in: file)
+        item("Nova janela", #selector(newWindow), "n", in: file)
+        item("Abrir imagens…", #selector(openImage), "o", in: file)
         item("Abrir pasta…", #selector(openFolder), "o", modifiers: [.command, .shift], in: file)
         let recent = NSMenu(title: "Abrir recentes")
         recent.delegate = self
@@ -102,6 +159,7 @@ final class LumeApplication: NSObject, NSApplicationDelegate, NSMenuItemValidati
         file.addItem(recentItem)
         file.setSubmenu(recent, for: recentItem)
         file.addItem(.separator())
+        item("Abrir imagem atual em nova janela", #selector(duplicateImage), "n", modifiers: [.command, .shift], in: file)
         item("Salvar cópia…", #selector(saveCopy), "s", modifiers: [.command, .shift], in: file)
         item("Mostrar no Finder", #selector(reveal), "r", modifiers: [.command, .shift], in: file)
         item("Atualizar pasta", #selector(refresh), "r", in: file)
@@ -135,6 +193,7 @@ final class LumeApplication: NSObject, NSApplicationDelegate, NSMenuItemValidati
         let window = section("Janela", in: menu)
         window.addItem(withTitle: "Minimizar", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         window.addItem(withTitle: "Trazer tudo para frente", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+        item("Colocar duas janelas lado a lado", #selector(tileWindows), "t", modifiers: [.command, .option], in: window)
         NSApp.windowsMenu = window
         NSApp.mainMenu = menu
     }
@@ -158,49 +217,73 @@ final class LumeApplication: NSObject, NSApplicationDelegate, NSMenuItemValidati
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        let model = activeViewer?.model
         switch item.action {
-        case #selector(previous): return model.canGoBack
-        case #selector(next): return model.canGoForward
+        case #selector(previous): return model?.canGoBack == true
+        case #selector(next): return model?.canGoForward == true
         case #selector(rotateLeft), #selector(rotateRight), #selector(saveCopy):
-            return model.preview != nil && !model.saving
+            return model?.preview != nil && model?.saving == false
         case #selector(toggleCrop):
-            item.title = model.cropMode ? "Cancelar recorte" : "Recortar imagem"
-            return model.preview != nil && !model.saving
-        case #selector(fit), #selector(actual), #selector(zoomIn), #selector(zoomOut): return model.preview != nil
-        case #selector(refresh), #selector(reveal): return model.folder != nil
-        case #selector(search): return model.folder != nil && !model.cropMode
+            item.title = model?.cropMode == true ? "Cancelar recorte" : "Recortar imagem"
+            return model?.preview != nil && model?.saving == false
+        case #selector(fit), #selector(actual), #selector(zoomIn), #selector(zoomOut): return model?.preview != nil
+        case #selector(refresh), #selector(reveal): return model?.folder != nil
+        case #selector(search): return model?.folder != nil && model?.cropMode == false
         case #selector(toggleSidebar):
-            item.title = model.sidebarVisible && !model.isPhotoOnly ? "Ocultar barra lateral" : "Mostrar barra lateral"
-            return model.folder != nil
+            item.title = model?.isSidebarShown == true ? "Ocultar barra lateral" : "Mostrar barra lateral"
+            return model?.folder != nil
+        case #selector(duplicateImage): return model?.current != nil
+        case #selector(tileWindows): return tilingPair != nil
         default: return true
         }
     }
 
-    @objc private func openImage() { window?.makeKeyAndOrderFront(nil); model.chooseImage() }
-    @objc private func openFolder() { window?.makeKeyAndOrderFront(nil); model.chooseFolder() }
-    @objc private func saveCopy() { model.saveCopy() }
-    @objc private func reveal() { model.reveal() }
-    @objc private func refresh() { model.refresh() }
-    @objc private func search() { model.showSearch() }
-    @objc private func previous() { model.move(-1) }
-    @objc private func next() { model.move(1) }
-    @objc private func toggleCrop() {
-        window?.makeFirstResponder(nil)
-        if model.cropMode { model.stopCrop() } else { model.startCrop() }
+    @objc private func newWindow() {
+        makeViewer(relativeTo: activeViewer).window?.makeKeyAndOrderFront(nil)
     }
-    @objc private func rotateLeft() { model.rotate(-1) }
-    @objc private func rotateRight() { model.rotate(1) }
-    @objc private func fit() { model.changeCamera(.fit) }
-    @objc private func actual() { model.changeCamera(.actual) }
-    @objc private func zoomIn() { model.changeCamera(.closer) }
-    @objc private func zoomOut() { model.changeCamera(.farther) }
-    @objc private func toggleSidebar() { model.toggleSidebar() }
+
+    private func viewerForPicker() -> ViewerWindowController {
+        if let activeViewer { return activeViewer }
+        let viewer = makeViewer(relativeTo: nil)
+        viewer.window?.makeKeyAndOrderFront(nil)
+        return viewer
+    }
+
+    @objc private func openImage() { viewerForPicker().model.chooseImage() }
+    @objc private func openFolder() { viewerForPicker().model.chooseFolder() }
+    @objc private func duplicateImage() {
+        if let model = activeViewer?.model, let current = model.current { model.openInNewWindow(current.url) }
+    }
+    @objc private func saveCopy() { activeViewer?.model.saveCopy() }
+    @objc private func reveal() { activeViewer?.model.reveal() }
+    @objc private func refresh() { activeViewer?.model.refresh() }
+    @objc private func search() { activeViewer?.model.showSearch() }
+    @objc private func previous() { activeViewer?.model.move(-1) }
+    @objc private func next() { activeViewer?.model.move(1) }
+    @objc private func toggleCrop() {
+        guard let viewer = activeViewer else { return }
+        viewer.window?.makeFirstResponder(nil)
+        if viewer.model.cropMode { viewer.model.stopCrop() } else { viewer.model.startCrop() }
+    }
+    @objc private func rotateLeft() { activeViewer?.model.rotate(-1) }
+    @objc private func rotateRight() { activeViewer?.model.rotate(1) }
+    @objc private func fit() { activeViewer?.model.changeCamera(.fit) }
+    @objc private func actual() { activeViewer?.model.changeCamera(.actual) }
+    @objc private func zoomIn() { activeViewer?.model.changeCamera(.closer) }
+    @objc private func zoomOut() { activeViewer?.model.changeCamera(.farther) }
+    @objc private func toggleSidebar() { activeViewer?.model.toggleSidebar() }
+
+    @objc private func tileWindows() {
+        guard let (primary, other, area) = tilingPair else { return }
+        let gap: CGFloat = 8
+        let width = floor((area.width - gap) / 2)
+        primary.setFrame(CGRect(x: area.minX, y: area.minY, width: width, height: area.height), display: true)
+        other.setFrame(CGRect(x: area.minX + width + gap, y: area.minY,
+                              width: area.width - width - gap, height: area.height), display: true)
+    }
 
     @objc private func openRecent(_ item: NSMenuItem) {
-        if let url = item.representedObject as? URL {
-            window?.makeKeyAndOrderFront(nil)
-            model.open(url)
-        }
+        if let url = item.representedObject as? URL { openWindows([url], policy: .reuseEmpty) }
     }
 
     @objc private func clearRecent() { NSDocumentController.shared.clearRecentDocuments(nil) }
