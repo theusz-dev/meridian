@@ -9,6 +9,7 @@ permissions:
 
 jobs:
   release:
+    if: ${{ vars.MERIDIAN_UPDATE_PUBLIC_KEY != '' }}
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4

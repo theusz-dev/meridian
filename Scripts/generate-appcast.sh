@@ -15,15 +15,28 @@ if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || [[ ! -s "$archive" ]]; then
     exit 1
 fi
 
-# Leia apenas a chave exportada pelo generate_keys e mantenha-a fora dos argumentos de processo.
-IFS= read -r private_key || true
-if [[ ! "$private_key" =~ ^([A-Za-z0-9+/]{43}=|[A-Za-z0-9+/]{128})$ ]]; then
-    printf 'Forneça a chave privada Sparkle em Base64 pela entrada padrão.\n' >&2
-    exit 1
+keychain_account="${MERIDIAN_KEYCHAIN_ACCOUNT:-}"
+if [[ -z "$keychain_account" ]]; then
+    IFS= read -r private_key || true
+    if [[ ! "$private_key" =~ ^([A-Za-z0-9+/]{43}=|[A-Za-z0-9+/]{128})$ ]]; then
+        printf 'Informe MERIDIAN_KEYCHAIN_ACCOUNT ou forneça a chave privada Sparkle pela entrada padrão.\n' >&2
+        exit 1
+    fi
 fi
 
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 sparkle="$("$script_dir/fetch-sparkle.sh")"
+
+run_signer() {
+    local tool="$1"
+    shift
+    if [[ -n "$keychain_account" ]]; then
+        "$sparkle/bin/$tool" --account "$keychain_account" "$@"
+    else
+        printf '%s\n' "$private_key" | "$sparkle/bin/$tool" --ed-key-file - "$@"
+    fi
+}
+
 stage="$(mktemp -d "${TMPDIR:-/tmp}/meridian-appcast.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 
@@ -35,8 +48,7 @@ download_prefix="$release/download/$tag/"
 cp "$archive" "$staged_archive"
 
 # Um único ZIP gera um único item. A configuração SURequireSignedFeed do app assina também o XML.
-printf '%s\n' "$private_key" | "$sparkle/bin/generate_appcast" \
-    --ed-key-file - \
+run_signer generate_appcast \
     --maximum-deltas 0 \
     --download-url-prefix "$download_prefix" \
     --link "$release/tag/$tag" \
@@ -57,8 +69,8 @@ if [[ "$item_count" != 1 || "$enclosure_count" != 1 || "$archive_url" != "$downl
     exit 1
 fi
 
-if ! printf '%s\n' "$private_key" | "$sparkle/bin/sign_update" --ed-key-file - --verify "$appcast" >/dev/null 2>&1 ||
-   ! printf '%s\n' "$private_key" | "$sparkle/bin/sign_update" --ed-key-file - --verify "$staged_archive" "$signature" >/dev/null 2>&1; then
+if ! run_signer sign_update --verify "$appcast" >/dev/null 2>&1 ||
+   ! run_signer sign_update --verify "$staged_archive" "$signature" >/dev/null 2>&1; then
     printf 'Falha ao verificar a assinatura Sparkle do catálogo ou do ZIP.\n' >&2
     exit 1
 fi

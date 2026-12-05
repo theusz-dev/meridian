@@ -93,7 +93,7 @@ MERIDIAN_UPDATE_PUBLIC_KEY="$publica" ./Scripts/build-app.sh
 
 ## Configurar a assinatura de atualizações
 
-Faça esta configuração uma vez no Mac, com o GitHub CLI autenticado e acesso de administração ao repositório. O Sparkle guarda a chave privada no **Acesso às Chaves**. O GitHub Actions usa a variável `MERIDIAN_UPDATE_PUBLIC_KEY` para incluir a chave pública no app e o segredo `MERIDIAN_UPDATE_PRIVATE_KEY` para assinar o ZIP e o feed.
+O Sparkle guarda a chave privada no **Acesso às Chaves**. Para que o GitHub Actions publique automaticamente por tag, faça esta configuração uma vez no Mac, com o GitHub CLI autenticado e acesso de administração ao repositório. O workflow usa a variável `MERIDIAN_UPDATE_PUBLIC_KEY` para incluir a chave pública no app e o segredo `MERIDIAN_UPDATE_PRIVATE_KEY` para assinar o ZIP e o feed.
 
 ```bash
 (
@@ -120,7 +120,27 @@ O comando envia a chave privada diretamente ao segredo do GitHub e apaga o arqui
 
 O app consulta o repositório público `theusz-dev/meridian` no GitHub. Na primeira publicação, configure esse repositório como `origin` e envie a branch `main`. Para publicar a landing page, selecione **main** e **/docs** nas configurações do GitHub Pages. [Configurar o GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).
 
-1. Atualize `CFBundleShortVersionString` e incremente `CFBundleVersion` em `Resources/Info.plist`. Envie o commit com as mudanças antes da tag.
+Atualize `CFBundleShortVersionString` e incremente `CFBundleVersion` em `Resources/Info.plist`. Envie o commit com as mudanças antes de publicar.
+
+### Assinar neste Mac
+
+Use a chave do **Acesso às Chaves** para assinar localmente. O GitHub recebe o ZIP e o catálogo assinados.
+
+```bash
+sparkle="$(./Scripts/fetch-sparkle.sh)"
+conta="io.github.theusz-dev.meridian"
+publica="$("$sparkle/bin/generate_keys" --account "$conta" -p)"
+versao="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
+tag="v$versao"
+MERIDIAN_UPDATE_PUBLIC_KEY="$publica" ./Scripts/build-app.sh
+MERIDIAN_KEYCHAIN_ACCOUNT="$conta" ./Scripts/generate-appcast.sh "$tag" dist/Meridian-macOS.zip dist/appcast.xml
+gh release create "$tag" dist/Meridian-macOS.zip dist/appcast.xml \
+  --repo theusz-dev/meridian --target "$(git rev-parse HEAD)" --latest --generate-notes
+```
+
+### Publicar pelo GitHub Actions
+
+1. Configure a variável e o segredo do workflow conforme a seção anterior.
 2. Crie e envie uma tag com o mesmo número de versão:
 
    ```bash
