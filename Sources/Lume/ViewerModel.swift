@@ -455,7 +455,7 @@ final class ViewerModel: ObservableObject {
 
     private func openDroppedFiles(_ urls: [URL]) {
         guard hostWindow != nil, let first = urls.first else { return }
-        if urls.count == 1, (try? first.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+        if urls.count == 1 {
             open(first)
         } else {
             onOpenWindows?(urls, .reuseEmpty)

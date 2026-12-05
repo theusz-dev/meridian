@@ -8,7 +8,7 @@ Abra [Lume.app](dist/Lume.app) no Finder. O [ZIP](dist/Lume-macOS.zip) contém o
 
 Abra uma pasta para navegar pelas imagens em ordem natural de nome. Você pode filtrar a lista pelo nome do arquivo.
 
-Selecione várias imagens com ⌘O, abra a seleção pelo Finder ou arraste os arquivos para o Lume. Cada arquivo abre em uma janela com navegação, zoom, rotação e recorte próprios. Uma janela vazia pode receber a primeira imagem. Para comparar fotos da mesma pasta, clique com o botão direito em uma miniatura e escolha **Abrir em nova janela**.
+Arraste uma imagem para uma janela do Lume para abri-la ali. Ao arrastar várias imagens de uma vez, selecionar vários arquivos com ⌘O ou abrir uma seleção pelo Finder, cada arquivo abre em uma janela com navegação, zoom, rotação e recorte próprios. Uma janela vazia pode receber a primeira imagem. Para comparar fotos da mesma pasta, clique com o botão direito em uma miniatura e escolha **Abrir em nova janela**.
 
 Abra o menu **Janela** e escolha **Colocar duas janelas lado a lado** para organizar a janela ativa e outra janela visível na mesma tela. Também é possível mover e redimensionar cada janela livremente. Em janelas estreitas, o navegador de pasta aparece sobre a imagem ao acionar o botão da barra lateral ou buscar com ⌘F.
 
