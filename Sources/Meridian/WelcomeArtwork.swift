@@ -42,8 +42,25 @@ private struct Landscape: View {
             let rose = Color(red: 0.43, green: 0.31, blue: 0.39)
             context.fill(Path(bounds), with: .linearGradient(Gradient(colors: [rose, warm]),
                                                               startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
-            context.fill(Path(ellipseIn: CGRect(x: size.width * 0.66, y: size.height * 0.24, width: 21, height: 21)),
-                         with: .color(Color(red: 1, green: 0.81, blue: 0.57)))
+            for (x, y, r) in [(0.10, 0.12, 1.2), (0.24, 0.24, 0.9), (0.40, 0.08, 1.0), (0.52, 0.22, 0.8), (0.93, 0.14, 1.0)] {
+                context.fill(Path(ellipseIn: CGRect(x: x * size.width - r, y: y * size.height - r, width: r * 2, height: r * 2)),
+                             with: .color(.white.opacity(0.7)))
+            }
+            let star = CGPoint(x: size.width * 0.72, y: size.height * 0.32)
+            context.fill(Path(ellipseIn: CGRect(x: star.x - 26, y: star.y - 26, width: 52, height: 52)),
+                         with: .radialGradient(Gradient(colors: [Color(red: 1, green: 0.85, blue: 0.63).opacity(0.85), .clear]),
+                                               center: star, startRadius: 0, endRadius: 26))
+            var sparkle = Path()
+            let radius: CGFloat = 12
+            let tips = [CGPoint(x: 0, y: -radius), CGPoint(x: radius, y: 0), CGPoint(x: 0, y: radius), CGPoint(x: -radius, y: 0)]
+            sparkle.move(to: CGPoint(x: star.x, y: star.y - radius))
+            for index in 0..<4 {
+                let next = tips[(index + 1) % 4]
+                sparkle.addQuadCurve(to: CGPoint(x: star.x + next.x, y: star.y + next.y),
+                                     control: CGPoint(x: star.x + (tips[index].x + next.x) * 0.12,
+                                                      y: star.y + (tips[index].y + next.y) * 0.12))
+            }
+            context.fill(sparkle, with: .color(Color(red: 1, green: 0.96, blue: 0.9)))
             let layers: [(Color, [(CGFloat, CGFloat)])] = [
                 (Color(red: 0.42, green: 0.31, blue: 0.40), [(0, 0.63), (0.23, 0.37), (0.37, 0.55), (0.53, 0.42),
                                                            (0.72, 0.67), (0.89, 0.48), (1, 0.58)]),

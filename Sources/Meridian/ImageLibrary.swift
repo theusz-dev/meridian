@@ -190,7 +190,7 @@ final class ImageCache: @unchecked Sendable {
 
         var maxPixel: Int {
             switch self {
-            case .thumbnail: 128
+            case .thumbnail: 192
             case .preview: ImageCache.previewLimit
             case .detail(let limit): limit
             }

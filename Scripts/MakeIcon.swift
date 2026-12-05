@@ -74,7 +74,50 @@ let frame = rounded(CGRect(x: -242, y: -162, width: 484, height: 324), 32)
 context.addPath(frame)
 context.clip()
 gradient(frame, colors: [0x705267, 0xD89B75], from: CGPoint(x: 0, y: 165), to: CGPoint(x: 0, y: -125), in: context)
-fill(CGPath(ellipseIn: CGRect(x: 75, y: 19, width: 91, height: 91), transform: nil), color(0xFFD294), in: context)
+for (x, y, r, a) in [(-190.0, 128.0, 4.5, 0.85), (-118.0, 92.0, 3.0, 0.6), (-40.0, 140.0, 3.5, 0.7),
+                      (20.0, 96.0, 2.5, 0.5), (210.0, 132.0, 3.0, 0.65), (-205.0, 52.0, 2.5, 0.45),
+                      (205.0, 30.0, 2.5, 0.4), (-70.0, 48.0, 2.0, 0.4)] {
+    fill(CGPath(ellipseIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2), transform: nil),
+         color(0xFFF1DC).copy(alpha: a)!, in: context)
+}
+let starCenter = CGPoint(x: 112, y: 34)
+context.saveGState()
+context.setLineCap(.round)
+context.setStrokeColor(color(0xFFE2BC).copy(alpha: 0.4)!)
+context.setLineWidth(5)
+context.setLineDash(phase: 0, lengths: [1, 16])
+let path = CGMutablePath()
+path.move(to: CGPoint(x: starCenter.x - 270, y: -200))
+path.addQuadCurve(to: CGPoint(x: starCenter.x + 270, y: -200), control: CGPoint(x: starCenter.x, y: 268))
+context.addPath(path)
+context.strokePath()
+context.setStrokeColor(color(0xFFE2BC).copy(alpha: 0.6)!)
+context.setLineWidth(4)
+context.setLineDash(phase: 0, lengths: [18, 14])
+context.move(to: CGPoint(x: starCenter.x, y: 175))
+context.addLine(to: CGPoint(x: starCenter.x, y: -175))
+context.strokePath()
+context.restoreGState()
+let glow = CGGradient(colorsSpace: space, colors: [color(0xFFD9A0).copy(alpha: 0.95)!, color(0xF2A66E).copy(alpha: 0.35)!,
+                                                    color(0xF2A66E).copy(alpha: 0)!] as CFArray,
+                      locations: [0, 0.35, 1])!
+context.drawRadialGradient(glow, startCenter: starCenter, startRadius: 0, endCenter: starCenter, endRadius: 135, options: [])
+func sparkle(_ center: CGPoint, _ radius: CGFloat, _ waist: CGFloat) -> CGPath {
+    let path = CGMutablePath()
+    let tips = [CGPoint(x: 0, y: radius), CGPoint(x: radius, y: 0), CGPoint(x: 0, y: -radius), CGPoint(x: -radius, y: 0)]
+    path.move(to: CGPoint(x: center.x + tips[0].x, y: center.y + tips[0].y))
+    for index in 0..<4 {
+        let next = tips[(index + 1) % 4]
+        let mid = CGPoint(x: (tips[index].x + next.x) * waist, y: (tips[index].y + next.y) * waist)
+        path.addQuadCurve(to: CGPoint(x: center.x + next.x, y: center.y + next.y),
+                          control: CGPoint(x: center.x + mid.x, y: center.y + mid.y))
+    }
+    path.closeSubpath()
+    return path
+}
+fill(sparkle(starCenter, 68, 0.12), color(0xFFF6E6), in: context)
+fill(CGPath(ellipseIn: CGRect(x: starCenter.x - 12, y: starCenter.y - 12, width: 24, height: 24), transform: nil),
+     color(0xFFFFFF), in: context)
 fill(shape([(-255, -171), (-255, -40), (-151, 60), (-52, -26), (15, 20), (136, -66),
             (187, -5), (255, -51), (255, -171)]), color(0x6D4D65), in: context)
 fill(shape([(-255, -171), (-255, -102), (-142, -39), (-42, -111), (57, -39),
@@ -114,3 +157,6 @@ for (type, dimension) in variants {
 }
 let output = URL(fileURLWithPath: CommandLine.arguments[1])
 try section("icns", data: contents).write(to: output, options: .atomic)
+if CommandLine.arguments.count > 2 {
+    try representations[1024]!.write(to: URL(fileURLWithPath: CommandLine.arguments[2]), options: .atomic)
+}

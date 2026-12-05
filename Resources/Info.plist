@@ -3,17 +3,25 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleDevelopmentRegion</key><string>pt-BR</string>
-    <key>CFBundleDisplayName</key><string>Lume</string>
-    <key>CFBundleExecutable</key><string>Lume</string>
+    <key>CFBundleDisplayName</key><string>Meridian</string>
+    <key>CFBundleExecutable</key><string>Meridian</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
-    <key>CFBundleIdentifier</key><string>com.lume.viewer</string>
+    <key>CFBundleIdentifier</key><string>io.github.theusz-dev.meridian</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-    <key>CFBundleName</key><string>Lume</string>
+    <key>CFBundleName</key><string>Meridian</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.3.1</string>
-    <key>CFBundleVersion</key><string>5</string>
+    <key>CFBundleShortVersionString</key><string>1.4.0</string>
+    <key>CFBundleVersion</key><string>6</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.photography</string>
+    <key>NSHumanReadableCopyright</key><string>© 2026 Matheus. Código aberto sob a licença MIT.</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>SUFeedURL</key><string>https://github.com/theusz-dev/meridian/releases/latest/download/appcast.xml</string>
+    <key>SUEnableAutomaticChecks</key><true/>
+    <key>SUScheduledCheckInterval</key><integer>21600</integer>
+    <key>SURequireSignedFeed</key><true/>
+    <key>SUVerifyUpdateBeforeExtraction</key><true/>
+    <key>SUSignedFeedFailureExpirationInterval</key><integer>0</integer>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>

@@ -2,8 +2,8 @@
 import PackageDescription
 
 let package = Package(
-    name: "Lume",
+    name: "Meridian",
     platforms: [.macOS(.v14)],
-    targets: [.executableTarget(name: "Lume")],
+    targets: [.executableTarget(name: "Meridian")],
     swiftLanguageModes: [.v5]
 )

@@ -12,7 +12,7 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1136, height: 733),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
-        window.title = "Lume"
+        window.title = "Meridian"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
@@ -32,13 +32,13 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate {
             } else if let folder {
                 window?.title = folder.lastPathComponent.isEmpty ? "/" : folder.lastPathComponent
             } else {
-                window?.title = "Lume"
+                window?.title = "Meridian"
             }
         }
     }
 
     required init?(coder: NSCoder) {
-        fatalError("O Lume cria suas janelas por código.")
+        fatalError("O Meridian cria suas janelas por código.")
     }
 
     func place(relativeTo source: NSWindow?) {

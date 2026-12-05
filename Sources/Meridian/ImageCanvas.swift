@@ -128,7 +128,7 @@ final class RasterView: NSView {
 
     private var fitScale: CGFloat {
         guard size.width > 0, size.height > 0 else { return 1 }
-        let inset: CGFloat = crop == nil ? 14 : 26
+        let inset: CGFloat = crop == nil ? 0 : 26
         let width = max(viewport.width - 2 * inset, 1)
         let height = max(viewport.height - 2 * inset, 1)
         return min(1, width * backing / size.width, height * backing / size.height)

@@ -431,6 +431,46 @@ final class ViewerModel: ObservableObject {
         }
     }
 
+    /// Redimensiona a janela para a proporção da foto, mantendo uma área parecida com a atual.
+    func fitWindowToImage() {
+        guard let window = hostWindow, preview != nil, !cropMode, !window.styleMask.contains(.fullScreen),
+              let screen = window.screen ?? NSScreen.main else { return }
+        let pixels = orientedSize
+        guard pixels.width > 0, pixels.height > 0 else { return }
+        let aspect = pixels.width / pixels.height
+        let current = window.contentRect(forFrameRect: window.frame).size
+        var width = (current.width * current.height * aspect).squareRoot()
+        var height = width / aspect
+
+        let backing = window.backingScaleFactor
+        if width > pixels.width / backing {
+            width = pixels.width / backing
+            height = pixels.height / backing
+        }
+        let visible = screen.visibleFrame.insetBy(dx: 16, dy: 16)
+        let maxContent = window.contentRect(forFrameRect: visible).size
+        let shrink = min(1, maxContent.width / width, maxContent.height / height)
+        width *= shrink
+        height *= shrink
+        let minimum = window.contentMinSize
+        if width < minimum.width {
+            width = minimum.width
+            height = width / aspect
+        }
+        if height < minimum.height {
+            height = minimum.height
+            width = min(height * aspect, maxContent.width)
+        }
+
+        var frame = window.frameRect(forContentRect: CGRect(x: 0, y: 0, width: width.rounded(), height: height.rounded()))
+        frame.origin.x = window.frame.midX - frame.width / 2
+        frame.origin.y = window.frame.maxY - frame.height
+        frame.origin.x = min(max(frame.minX, visible.minX), visible.maxX - frame.width)
+        frame.origin.y = min(max(frame.minY, visible.minY), visible.maxY - frame.height)
+        changeCamera(.fit)
+        window.setFrame(frame, display: true, animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    }
+
     func reveal() {
         if let url = current?.url ?? folder { NSWorkspace.shared.activateFileViewerSelecting([url]) }
     }

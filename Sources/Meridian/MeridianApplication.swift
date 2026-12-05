@@ -1,8 +1,9 @@
 import AppKit
 
 @MainActor
-final class LumeApplication: NSObject, NSApplicationDelegate, NSMenuItemValidation {
-    private let frameName = "Lume Main Window"
+final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+    private let frameName = "Meridian Main Window"
+    private let updates = UpdateController()
     private var viewers: [ObjectIdentifier: ViewerWindowController] = [:]
     private var pendingURLs: [URL] = []
     private var ready = false
@@ -19,6 +20,7 @@ final class LumeApplication: NSObject, NSApplicationDelegate, NSMenuItemValidati
             pendingURLs.removeAll()
         }
         NSApp.activate()
+        updates.start()
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -136,18 +138,24 @@ final class LumeApplication: NSObject, NSApplicationDelegate, NSMenuItemValidati
 
     private func installMenu() {
         let menu = NSMenu()
-        let appMenu = section("Lume", in: menu)
-        let about = NSMenuItem(title: "Sobre o Lume", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+        let appMenu = section("Meridian", in: menu)
+        let about = NSMenuItem(title: "Sobre o Meridian", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
                                keyEquivalent: "")
         about.target = NSApp
         appMenu.addItem(about)
+        let check = appMenu.addItem(withTitle: "Buscar atualizações…",
+                                    action: #selector(UpdateController.checkForUpdates(_:)), keyEquivalent: "")
+        check.target = updates
+        let automaticChecks = appMenu.addItem(withTitle: "Buscar atualizações automaticamente",
+                                               action: #selector(UpdateController.toggleAutomaticChecks(_:)), keyEquivalent: "")
+        automaticChecks.target = updates
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Ocultar Lume", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "Ocultar Meridian", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(withTitle: "Ocultar outros", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
             .keyEquivalentModifierMask = [.command, .option]
         appMenu.addItem(withTitle: "Mostrar todos", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Encerrar Lume", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "Encerrar Meridian", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         let file = section("Arquivo", in: menu)
         item("Nova janela", #selector(newWindow), "n", in: file)
@@ -182,11 +190,12 @@ final class LumeApplication: NSObject, NSApplicationDelegate, NSMenuItemValidati
         item("Próxima imagem", #selector(next), in: view)
         view.addItem(.separator())
         item("Ajustar à janela", #selector(fit), "0", in: view)
+        item("Ajustar janela à foto", #selector(fitWindow), "0", modifiers: [.command, .option], in: view)
         item("Tamanho real", #selector(actual), "1", in: view)
         item("Aumentar zoom", #selector(zoomIn), "+", in: view)
         item("Diminuir zoom", #selector(zoomOut), "-", in: view)
         view.addItem(.separator())
-        item("Mostrar barra lateral", #selector(toggleSidebar), "s", modifiers: [.command, .option], in: view)
+        item("Mostrar lista de imagens", #selector(toggleSidebar), "s", modifiers: [.command, .option], in: view)
         view.addItem(withTitle: "Entrar em tela cheia", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
             .keyEquivalentModifierMask = [.command, .control]
 
@@ -227,10 +236,11 @@ final class LumeApplication: NSObject, NSApplicationDelegate, NSMenuItemValidati
             item.title = model?.cropMode == true ? "Cancelar recorte" : "Recortar imagem"
             return model?.preview != nil && model?.saving == false
         case #selector(fit), #selector(actual), #selector(zoomIn), #selector(zoomOut): return model?.preview != nil
+        case #selector(fitWindow): return model?.preview != nil && model?.cropMode == false
         case #selector(refresh), #selector(reveal): return model?.folder != nil
         case #selector(search): return model?.folder != nil && model?.cropMode == false
         case #selector(toggleSidebar):
-            item.title = model?.isSidebarShown == true ? "Ocultar barra lateral" : "Mostrar barra lateral"
+            item.title = model?.isSidebarShown == true ? "Ocultar lista de imagens" : "Mostrar lista de imagens"
             return model?.folder != nil
         case #selector(duplicateImage): return model?.current != nil
         case #selector(tileWindows): return tilingPair != nil
@@ -268,6 +278,7 @@ final class LumeApplication: NSObject, NSApplicationDelegate, NSMenuItemValidati
     @objc private func rotateLeft() { activeViewer?.model.rotate(-1) }
     @objc private func rotateRight() { activeViewer?.model.rotate(1) }
     @objc private func fit() { activeViewer?.model.changeCamera(.fit) }
+    @objc private func fitWindow() { activeViewer?.model.fitWindowToImage() }
     @objc private func actual() { activeViewer?.model.changeCamera(.actual) }
     @objc private func zoomIn() { activeViewer?.model.changeCamera(.closer) }
     @objc private func zoomOut() { activeViewer?.model.changeCamera(.farther) }
@@ -289,7 +300,7 @@ final class LumeApplication: NSObject, NSApplicationDelegate, NSMenuItemValidati
     @objc private func clearRecent() { NSDocumentController.shared.clearRecentDocuments(nil) }
 }
 
-extension LumeApplication: NSMenuDelegate {
+extension MeridianApplication: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         let recent = NSDocumentController.shared.recentDocumentURLs
@@ -306,11 +317,11 @@ extension LumeApplication: NSMenuDelegate {
 }
 
 @main
-enum Lume {
+enum Meridian {
     @MainActor
     static func main() {
         let application = NSApplication.shared
-        let delegate = LumeApplication()
+        let delegate = MeridianApplication()
         application.delegate = delegate
         application.setActivationPolicy(.regular)
         withExtendedLifetime(delegate) { application.run() }

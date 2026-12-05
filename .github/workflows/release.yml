@@ -1,0 +1,61 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Conferir versão
+        run: |
+          version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "A tag $GITHUB_REF_NAME não corresponde à versão $version do Info.plist." >&2
+            exit 1
+          fi
+
+      - name: Compilar
+        env:
+          MERIDIAN_UPDATE_PUBLIC_KEY: ${{ vars.MERIDIAN_UPDATE_PUBLIC_KEY }}
+        shell: bash
+        run: |
+          if [[ -z "$MERIDIAN_UPDATE_PUBLIC_KEY" ]]; then
+            echo "Configure a variável MERIDIAN_UPDATE_PUBLIC_KEY do repositório." >&2
+            exit 1
+          fi
+          ./Scripts/build-app.sh
+
+      - name: Assinar e verificar o catálogo de atualizações
+        env:
+          MERIDIAN_UPDATE_PRIVATE_KEY: ${{ secrets.MERIDIAN_UPDATE_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          if [[ -z "$MERIDIAN_UPDATE_PRIVATE_KEY" ]]; then
+            echo "Configure o secret MERIDIAN_UPDATE_PRIVATE_KEY do repositório." >&2
+            exit 1
+          fi
+          printf '%s\n' "$MERIDIAN_UPDATE_PRIVATE_KEY" | env -u MERIDIAN_UPDATE_PRIVATE_KEY \
+            ./Scripts/generate-appcast.sh "$GITHUB_REF_NAME" dist/Meridian-macOS.zip dist/appcast.xml
+
+      - name: Publicar versão
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp dist/Meridian-macOS.zip "dist/Meridian-$GITHUB_REF_NAME-macOS.zip"
+          shasum -a 256 dist/Meridian-macOS.zip > dist/Meridian-macOS.zip.sha256
+          gh release create "$GITHUB_REF_NAME" \
+            dist/Meridian-macOS.zip \
+            "dist/Meridian-$GITHUB_REF_NAME-macOS.zip" \
+            dist/Meridian-macOS.zip.sha256 \
+            dist/appcast.xml \
+            --title "Meridian ${GITHUB_REF_NAME#v}" \
+            --verify-tag \
+            --latest \
+            --generate-notes
