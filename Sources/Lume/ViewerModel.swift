@@ -15,6 +15,29 @@ enum OpenWindowPolicy {
     case reuseEmpty, alwaysNew
 }
 
+struct PresentedImage {
+    let entry: ImageEntry
+    let preview: ImagePreview
+}
+
+@MainActor
+final class CameraReading: ObservableObject {
+    struct Value: Equatable {
+        var zoom: CGFloat? = nil
+        var fits = true
+    }
+
+    @Published private(set) var value = Value()
+
+    func update(zoom: CGFloat?, fits: Bool) {
+        let next = Value(zoom: zoom, fits: fits)
+        let samePercentage = value.zoom.map { ($0 * 100).rounded() } == zoom.map { ($0 * 100).rounded() }
+        if value.fits != fits || !samePercentage || (value.zoom == 1) != (zoom == 1) {
+            value = next
+        }
+    }
+}
+
 @MainActor
 final class ViewerModel: ObservableObject {
     weak var hostWindow: NSWindow?
@@ -25,7 +48,7 @@ final class ViewerModel: ObservableObject {
     @Published private(set) var visibleEntries: [ImageEntry] = []
     @Published private(set) var current: ImageEntry?
     @Published private(set) var currentIndex: Int?
-    @Published private(set) var preview: ImagePreview?
+    @Published private(set) var presented: PresentedImage?
     @Published private(set) var opening = false
     @Published private(set) var previewFailed = false
     @Published private(set) var turns = 0
@@ -34,8 +57,6 @@ final class ViewerModel: ObservableObject {
     @Published private(set) var cropRatio: CropRatio = .free
     @Published private(set) var saving = false
     @Published private(set) var camera = CameraCommand(action: .fit)
-    @Published private(set) var zoom: CGFloat?
-    @Published private(set) var isFit = true
     @Published private(set) var isPhotoOnly = false
     @Published private(set) var notice: String?
     @Published private(set) var sidebarVisible = true
@@ -43,7 +64,18 @@ final class ViewerModel: ObservableObject {
     @Published private(set) var sidebarOverlayVisible = false
     @Published private(set) var searchRequest: UUID?
     @Published var filter = "" {
-        didSet { applyFilter() }
+        didSet {
+            if oldValue != filter && !replacingListing { applyFilter() }
+        }
+    }
+
+    let cameraReading = CameraReading()
+    var zoom: CGFloat? { cameraReading.value.zoom }
+    var isFit: Bool { cameraReading.value.fits }
+
+    var preview: ImagePreview? {
+        guard let presented, presented.entry == current else { return nil }
+        return presented.preview
     }
 
     private var positions: [URL: Int] = [:]
@@ -56,6 +88,8 @@ final class ViewerModel: ObservableObject {
     private var detailLimit = 0
     private var pendingDetailLimit = 0
     private var keepToolsVisible = false
+    private var replacingListing = false
+    private var browsingDirection = 1
 
     var isSidebarShown: Bool {
         folder != nil && !isPhotoOnly && (usesSidebarOverlay ? sidebarOverlayVisible : sidebarVisible)
@@ -122,29 +156,52 @@ final class ViewerModel: ObservableObject {
         folderTask?.cancel()
         opening = true
         folderTask = Task { [weak self] in
-            let result = await Task.detached(priority: .userInitiated) { Result { try ImageLibrary.read(url) } }.value
+            let inspection = Task.detached(priority: .userInitiated) {
+                refreshing ? nil : ImageLibrary.inspectFile(url)
+            }
+            let earlyEntry = await inspection.value
+            guard !Task.isCancelled else { return }
+            if let earlyEntry { self?.showFileBeforeListing(earlyEntry) }
+            let scan = Task.detached(priority: .userInitiated) { Result { try ImageLibrary.read(url) } }
+            let result = await withTaskCancellationHandler {
+                await scan.value
+            } onCancel: {
+                scan.cancel()
+            }
             guard !Task.isCancelled, let self else { return }
             self.opening = false
             switch result {
             case let .success(contents):
-                let sameFolder = self.folder == contents.folder
-                let preferred = contents.selection ?? (refreshing ? self.current?.url : nil)
-                if !sameFolder { self.rotations.removeAll() }
-                self.folder = contents.folder
-                self.entries = contents.images
-                if !refreshing {
-                    self.filter = ""
-                    self.clearNotice()
-                } else {
-                    self.applyFilter(selectImage: false)
-                }
+                let preferred = (refreshing || earlyEntry != nil) ? self.current?.url ?? contents.selection : contents.selection
+                self.replaceListing(folder: contents.folder, images: contents.images, clearFilter: !refreshing && earlyEntry == nil)
                 let entry = preferred.flatMap { self.positions[$0] }.map { self.visibleEntries[$0] }
-                self.select(entry ?? self.visibleEntries.first, force: !refreshing)
+                self.select(entry ?? self.visibleEntries.first, force: !refreshing && earlyEntry == nil)
+                if earlyEntry != nil { self.prefetchNeighbors() }
                 if !refreshing { NSDocumentController.shared.noteNewRecentDocumentURL(url) }
             case let .failure(error):
-                self.showAlert(title: "Não foi possível abrir", message: error.localizedDescription)
+                let title = earlyEntry == nil ? "Não foi possível abrir" : "Não foi possível listar a pasta"
+                self.showAlert(title: title, message: error.localizedDescription)
             }
         }
+    }
+
+    private func showFileBeforeListing(_ entry: ImageEntry) {
+        let folder = entry.url.deletingLastPathComponent()
+        replaceListing(folder: folder, images: [entry], clearFilter: true)
+        select(entry, force: true)
+    }
+
+    private func replaceListing(folder: URL, images: [ImageEntry], clearFilter: Bool) {
+        if self.folder != folder { rotations.removeAll() }
+        self.folder = folder
+        entries = images
+        if clearFilter {
+            replacingListing = true
+            filter = ""
+            replacingListing = false
+            clearNotice()
+        }
+        applyFilter(selectImage: false)
     }
 
     func refresh() {
@@ -212,31 +269,34 @@ final class ViewerModel: ObservableObject {
         previewFailed = false
         detailLimit = 0
         pendingDetailLimit = 0
-        zoom = nil
+        cameraReading.update(zoom: nil, fits: true)
         changeCamera(.fit)
-        preview = entry.flatMap { ImageCache.shared.existingPreview(for: $0) }
-        guard let entry else { return }
-        if preview != nil {
-            prefetchNeighbors()
-        } else {
+        guard let entry else {
+            presented = nil
+            return
+        }
+        if let cached = ImageCache.shared.existingPreview(for: entry) {
+            presented = PresentedImage(entry: entry, preview: cached)
+        } else if presented?.entry != entry {
             previewTask = Task { [weak self] in
                 let preview = await ImageCache.shared.preview(for: entry)
                 guard let self, !Task.isCancelled, self.current == entry else { return }
-                self.preview = preview
+                self.presented = preview.map { PresentedImage(entry: entry, preview: $0) }
                 self.previewFailed = preview == nil
-                self.prefetchNeighbors()
             }
         }
+        prefetchNeighbors()
     }
 
     func move(_ offset: Int) {
         guard let currentIndex, !cropMode, visibleEntries.indices.contains(currentIndex + offset) else { return }
+        browsingDirection = offset >= 0 ? 1 : -1
         select(visibleEntries[currentIndex + offset])
     }
 
     private func prefetchNeighbors() {
         guard let currentIndex else { return }
-        let neighbors = [currentIndex + 1, currentIndex - 1]
+        let neighbors = [currentIndex + browsingDirection, currentIndex + 2 * browsingDirection, currentIndex - browsingDirection]
             .filter { visibleEntries.indices.contains($0) }.map { visibleEntries[$0] }
         prefetchTask?.cancel()
         prefetchTask = Task(priority: .utility) {
@@ -249,10 +309,7 @@ final class ViewerModel: ObservableObject {
 
     func cameraChanged(zoom: CGFloat, fits: Bool, fillsWindow: Bool = false, desiredPixels: Int, entry: URL) {
         guard entry == current?.url, let preview else { return }
-        if Int(((self.zoom ?? 0) * 100).rounded()) != Int((zoom * 100).rounded()) || self.zoom == nil {
-            self.zoom = zoom
-        }
-        if isFit != fits { isFit = fits }
+        cameraReading.update(zoom: zoom, fits: fits)
         if !fillsWindow { keepToolsVisible = false }
         let photoOnly = !fits && fillsWindow && !cropMode && !keepToolsVisible
         if isPhotoOnly != photoOnly { isPhotoOnly = photoOnly }
@@ -260,17 +317,19 @@ final class ViewerModel: ObservableObject {
         let needed = min(desiredPixels, original)
         let available = max(preview.image.width, preview.image.height)
         guard needed > available + 32, needed > detailLimit, needed > pendingDetailLimit else { return }
-        let tier = min(original, needed <= 3072 ? 3072 : needed <= 4608 ? 4608 : 6144)
+        let tier = min(original, [2048, 3072, 4608, 6144].first { $0 >= needed } ?? 6144)
         guard tier > available, tier > pendingDetailLimit else { return }
         detailTask?.cancel()
         pendingDetailLimit = tier
         guard let current else { return }
-        detailTask = Task { [weak self] in
+        detailTask = Task(priority: .utility) { [weak self] in
+            try? await Task.sleep(for: .milliseconds(45))
+            guard !Task.isCancelled else { return }
             let detail = await ImageCache.shared.detail(for: current, maxPixel: tier)
             guard let self, !Task.isCancelled, self.current == current else { return }
             self.pendingDetailLimit = 0
             self.detailLimit = tier
-            if let detail { self.preview = detail }
+            if let detail { self.presented = PresentedImage(entry: current, preview: detail) }
         }
     }
 

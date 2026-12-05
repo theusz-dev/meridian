@@ -1,11 +1,14 @@
 import AppKit
+import QuartzCore
 import SwiftUI
 
 struct ImageCanvas: NSViewRepresentable {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: ViewerModel
     let entry: ImageEntry
     let preview: ImagePreview
     let insets: NSEdgeInsets
+    var isCurrent = true
 
     func makeNSView(context: Context) -> RasterView { RasterView() }
 
@@ -16,7 +19,7 @@ struct ImageCanvas: NSViewRepresentable {
         }
         view.update(entry: entry.url, preview: preview, turns: model.turns,
                     crop: model.cropMode ? model.cropRect : nil, ratio: model.normalizedCropRatio,
-                    command: model.camera, insets: insets)
+                    command: model.camera, insets: insets, isCurrent: isCurrent, reduceMotion: reduceMotion)
     }
 }
 
@@ -31,6 +34,32 @@ final class RasterView: NSView {
         case startCrop(CGPoint)
     }
 
+    private struct LayerGeometry: Equatable {
+        let viewport: CGRect
+        let image: CGRect
+        let backing: CGFloat
+        let turns: Int
+        let crop: CGRect?
+        let pixelated: Bool
+        let castsShadow: Bool
+    }
+
+    private struct CameraReport: Equatable {
+        let entry: URL
+        let zoom: CGFloat
+        let fits: Bool
+        let fillsWindow: Bool
+        let desiredPixels: Int
+    }
+
+    private let viewportLayer = CALayer()
+    private let photoLayer = CALayer()
+    private let cropShade = CAShapeLayer()
+    private let cropOutline = CAShapeLayer()
+    private let cropGrid = CAShapeLayer()
+    private let cropHandles = CAShapeLayer()
+    private var layerGeometry: LayerGeometry?
+
     private var entry: URL?
     private var preview: ImagePreview?
     private var turns = 0
@@ -43,10 +72,47 @@ final class RasterView: NSView {
     private var offset = CGPoint.zero
     private var insets = NSEdgeInsets()
     private var cameraReportPending = false
+    private var lastCameraReport: CameraReport?
+    private var isCurrent = true
+    private let photoTransitionKey = "transition"
 
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
     override var mouseDownCanMoveWindow: Bool { false }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.addSublayer(viewportLayer)
+        viewportLayer.masksToBounds = true
+        viewportLayer.addSublayer(photoLayer)
+
+        photoLayer.shadowColor = NSColor.black.cgColor
+        photoLayer.shadowOffset = CGSize(width: 0, height: -4)
+        photoLayer.shadowRadius = 15
+        photoLayer.minificationFilter = .linear
+
+        let accent = NSColor(srgbRed: 1, green: 0.80, blue: 0.55, alpha: 1).cgColor
+        cropShade.fillColor = NSColor.black.withAlphaComponent(0.66).cgColor
+        cropShade.fillRule = .evenOdd
+        cropOutline.fillColor = nil
+        cropOutline.strokeColor = accent
+        cropOutline.lineWidth = 1.25
+        cropGrid.fillColor = nil
+        cropGrid.strokeColor = NSColor.white.withAlphaComponent(0.38).cgColor
+        cropGrid.lineWidth = 0.65
+        cropHandles.fillColor = accent
+        cropHandles.strokeColor = NSColor.black.withAlphaComponent(0.7).cgColor
+        cropHandles.lineWidth = 1
+        for cropLayer in cropLayers {
+            cropLayer.isHidden = true
+            viewportLayer.addSublayer(cropLayer)
+        }
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    private var cropLayers: [CAShapeLayer] { [cropShade, cropOutline, cropGrid, cropHandles] }
 
     private var backing: CGFloat { window?.backingScaleFactor ?? 2 }
     private var size: CGSize {
@@ -78,26 +144,35 @@ final class RasterView: NSView {
     }
 
     func update(entry: URL, preview: ImagePreview, turns: Int, crop: CGRect?, ratio: CGFloat?,
-                command: CameraCommand, insets: NSEdgeInsets) {
+                command: CameraCommand, insets: NSEdgeInsets, isCurrent: Bool = true, reduceMotion: Bool = false) {
         let previousViewport = viewport
-        if self.entry != entry {
+        let changedPhoto = self.entry != entry
+        let animatePhotoChange = changedPhoto && self.entry != nil && isCurrent && !reduceMotion
+        let changedRaster = self.preview?.image !== preview.image
+        if changedPhoto {
             self.entry = entry
             cameraScale = nil
             offset = .zero
         }
+        if changedPhoto || self.isCurrent != isCurrent { lastCameraReport = nil }
+        if (changedPhoto || !isCurrent) && cropDrag != nil { endDrag() }
+        self.isCurrent = isCurrent
         self.insets = insets
         self.preview = preview
-        self.turns = turns
-        self.crop = crop
-        self.ratio = ratio
+        if isCurrent || changedPhoto {
+            self.turns = turns
+            self.crop = crop
+            self.ratio = ratio
+        }
         if cameraScale != nil, previousViewport != viewport {
             // Keep the same part of the photo in place when the controls appear or disappear.
             offset.x += previousViewport.midX - viewport.midX
             offset.y += previousViewport.midY - viewport.midY
             clampOffset()
         }
-        if commandID != command.id {
+        if isCurrent, commandID != command.id {
             commandID = command.id
+            lastCameraReport = nil
             let center = CGPoint(x: viewport.midX, y: viewport.midY)
             switch command.action {
             case .fit:
@@ -107,89 +182,93 @@ final class RasterView: NSView {
                 cameraScale = 1
                 offset = .zero
             case .closer:
-                zoom(to: scale * 1.3, around: center)
+                setZoom(to: scale * 1.3, around: center)
             case .farther:
-                zoom(to: scale / 1.3, around: center)
+                setZoom(to: scale / 1.3, around: center)
             }
         }
-        redraw()
+        if reduceMotion, viewportLayer.animation(forKey: photoTransitionKey) != nil {
+            viewportLayer.removeAnimation(forKey: photoTransitionKey)
+        }
+        refreshDisplay(changedRaster: changedRaster, animatePhotoChange: animatePhotoChange)
     }
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         clampOffset()
-        redraw()
+        refreshDisplay()
     }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         clampOffset()
-        redraw()
+        refreshDisplay()
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let preview, let context = NSGraphicsContext.current?.cgContext else { return }
-        let imageFrame = rasterFrame
-        context.saveGState()
-        context.clip(to: viewport)
-        context.saveGState()
-        if imageFrame.width < viewport.width, imageFrame.height < viewport.height {
-            context.setShadow(offset: CGSize(width: 0, height: -4), blur: 19, color: NSColor.black.withAlphaComponent(0.65).cgColor)
+    private func updateLayers(geometry: LayerGeometry) {
+        viewportLayer.frame = geometry.viewport
+        viewportLayer.contentsScale = geometry.backing
+        photoLayer.contentsScale = geometry.backing
+
+        let imageFrame = geometry.image.offsetBy(dx: -geometry.viewport.minX, dy: -geometry.viewport.minY)
+        let isSideways = !geometry.turns.isMultiple(of: 2)
+        photoLayer.bounds = CGRect(x: 0, y: 0, width: isSideways ? imageFrame.height : imageFrame.width,
+                                   height: isSideways ? imageFrame.width : imageFrame.height)
+        photoLayer.position = CGPoint(x: imageFrame.midX, y: imageFrame.midY)
+        photoLayer.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(geometry.turns) * .pi / 2))
+        photoLayer.magnificationFilter = geometry.pixelated ? .nearest : .linear
+        photoLayer.shadowOpacity = geometry.castsShadow ? 0.55 : 0
+        if geometry.castsShadow, photoLayer.shadowPath?.boundingBox != photoLayer.bounds {
+            photoLayer.shadowPath = CGPath(rect: photoLayer.bounds, transform: nil)
         }
-        context.interpolationQuality = scale > 2 ? .none : .high
-        context.translateBy(x: imageFrame.midX, y: imageFrame.midY)
-        context.rotate(by: CGFloat(turns) * .pi / 2)
-        context.scaleBy(x: 1, y: -1)
-        let width = preview.pixels.width * scale / backing
-        let height = preview.pixels.height * scale / backing
-        context.draw(preview.image, in: CGRect(x: -width / 2, y: -height / 2, width: width, height: height))
-        context.restoreGState()
-        if let crop { drawCrop(crop, imageFrame: imageFrame, in: context) }
-        context.restoreGState()
+
+        if let crop = geometry.crop {
+            updateCropLayers(crop, in: imageFrame, backing: geometry.backing)
+        } else if !cropShade.isHidden {
+            for cropLayer in cropLayers { cropLayer.isHidden = true }
+        }
     }
 
-    private func drawCrop(_ rect: CGRect, imageFrame: CGRect, in context: CGContext) {
-        let selection = projected(rect)
+    private func updateCropLayers(_ crop: CGRect, in frame: CGRect, backing: CGFloat) {
+        let selection = projected(crop, onto: frame)
         let outside = CGMutablePath()
-        outside.addRect(imageFrame)
+        outside.addRect(frame)
         outside.addRect(selection)
-        context.addPath(outside)
-        context.setFillColor(NSColor.black.withAlphaComponent(0.66).cgColor)
-        context.drawPath(using: .eoFill)
+        cropShade.path = outside
+        cropOutline.path = CGPath(rect: selection, transform: nil)
 
-        let accent = NSColor(srgbRed: 1, green: 0.80, blue: 0.55, alpha: 1)
-        context.setStrokeColor(accent.cgColor)
-        context.setLineWidth(1.25)
-        context.stroke(selection)
-
-        context.setStrokeColor(NSColor.white.withAlphaComponent(0.38).cgColor)
-        context.setLineWidth(0.65)
+        let grid = CGMutablePath()
         for index in 1...2 {
             let x = selection.minX + selection.width * CGFloat(index) / 3
             let y = selection.minY + selection.height * CGFloat(index) / 3
-            context.move(to: CGPoint(x: x, y: selection.minY))
-            context.addLine(to: CGPoint(x: x, y: selection.maxY))
-            context.move(to: CGPoint(x: selection.minX, y: y))
-            context.addLine(to: CGPoint(x: selection.maxX, y: y))
+            grid.move(to: CGPoint(x: x, y: selection.minY))
+            grid.addLine(to: CGPoint(x: x, y: selection.maxY))
+            grid.move(to: CGPoint(x: selection.minX, y: y))
+            grid.addLine(to: CGPoint(x: selection.maxX, y: y))
         }
-        context.strokePath()
+        cropGrid.path = grid
 
+        let handles = CGMutablePath()
         for point in corners(of: selection) {
             let handle = CGRect(x: point.x - 4.5, y: point.y - 4.5, width: 9, height: 9)
-            let path = CGPath(roundedRect: handle, cornerWidth: 2, cornerHeight: 2, transform: nil)
-            context.addPath(path)
-            context.setFillColor(accent.cgColor)
-            context.setStrokeColor(NSColor.black.withAlphaComponent(0.7).cgColor)
-            context.setLineWidth(1)
-            context.drawPath(using: .fillStroke)
+            handles.addRoundedRect(in: handle, cornerWidth: 2, cornerHeight: 2)
+        }
+        cropHandles.path = handles
+
+        for cropLayer in cropLayers {
+            cropLayer.frame = viewportLayer.bounds
+            cropLayer.contentsScale = backing
+            cropLayer.isHidden = false
         }
     }
 
     override func magnify(with event: NSEvent) {
+        guard isCurrent else { return }
         zoom(to: scale * max(0.1, 1 + event.magnification), around: convert(event.locationInWindow, from: nil))
     }
 
     override func scrollWheel(with event: NSEvent) {
+        guard isCurrent else { return }
         if event.modifierFlags.contains(.command) || !event.hasPreciseScrollingDeltas {
             let amount = event.hasPreciseScrollingDeltas ? 0.012 : 0.12
             zoom(to: scale * exp(event.scrollingDeltaY * amount), around: convert(event.locationInWindow, from: nil))
@@ -199,10 +278,11 @@ final class RasterView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard isCurrent else { return }
         let point = convert(event.locationInWindow, from: nil)
         var drag: Drag = .pan
         if let crop, !event.modifierFlags.contains(.option) {
-            let selection = projected(crop)
+            let selection = projected(crop, onto: rasterFrame)
             let handles = corners(of: selection)
             if let index = handles.indices.first(where: { hypot(handles[$0].x - point.x, handles[$0].y - point.y) < 14 }) {
                 let normalized = corners(of: crop)
@@ -221,7 +301,7 @@ final class RasterView: NSView {
             } else {
                 cameraScale = nil
                 offset = .zero
-                redraw()
+                refreshDisplay()
             }
             return
         }
@@ -234,8 +314,8 @@ final class RasterView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        guard isCurrent, let cropDrag else { return }
         let point = normalized(convert(event.locationInWindow, from: nil))
-        guard let cropDrag else { return }
         let selection: CGRect
         switch cropDrag {
         case .pan:
@@ -252,35 +332,43 @@ final class RasterView: NSView {
         }
         guard !selection.isEmpty else { return }
         crop = selection
-        needsDisplay = true
+        refreshDisplay(reportCamera: false)
         onCrop?(selection)
     }
 
     override func mouseUp(with event: NSEvent) {
+        endDrag()
+    }
+
+    private func endDrag() {
         cropDrag = nil
         dragStart = nil
         NSCursor.arrow.set()
     }
 
     override func otherMouseDragged(with event: NSEvent) {
-        if event.buttonNumber == 2 { pan(x: event.deltaX, y: event.deltaY) }
+        if isCurrent, event.buttonNumber == 2 { pan(x: event.deltaX, y: event.deltaY) }
     }
 
     private func zoom(to value: CGFloat, around anchor: CGPoint) {
+        setZoom(to: value, around: anchor)
+        refreshDisplay()
+    }
+
+    private func setZoom(to value: CGFloat, around anchor: CGPoint) {
         let next = max(min(fitScale, 0.05), min(12, value))
         let relative = next / scale
         offset.x = (offset.x - anchor.x + viewport.midX) * relative + anchor.x - viewport.midX
         offset.y = (offset.y - anchor.y + viewport.midY) * relative + anchor.y - viewport.midY
         cameraScale = next
         clampOffset()
-        redraw()
     }
 
     private func pan(x: CGFloat, y: CGFloat) {
         offset.x += x
         offset.y += y
         clampOffset()
-        redraw()
+        refreshDisplay(reportCamera: false)
     }
 
     private func clampOffset() {
@@ -291,23 +379,62 @@ final class RasterView: NSView {
         offset.y = min(limitY, max(-limitY, offset.y))
     }
 
-    private func redraw() {
-        needsDisplay = true
-        guard entry != nil, !cameraReportPending else { return }
+    private func refreshDisplay(changedRaster: Bool = false, animatePhotoChange: Bool = false, reportCamera: Bool = true) {
+        guard let preview else { return }
+        let imageFrame = rasterFrame
+        let opaque = switch preview.image.alphaInfo {
+        case .none, .noneSkipFirst, .noneSkipLast: true
+        default: false
+        }
+        let viewport = viewport
+        let castsShadow = opaque && imageFrame.width < viewport.width && imageFrame.height < viewport.height
+        let geometry = LayerGeometry(viewport: viewport, image: imageFrame, backing: backing, turns: turns,
+                                     crop: isCurrent ? crop : nil, pixelated: scale > 2, castsShadow: castsShadow)
+
+        // Image contents change only on decode. Camera changes reposition the same texture.
+        if changedRaster || geometry != layerGeometry || animatePhotoChange {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if animatePhotoChange {
+                let fade = CATransition()
+                fade.type = .fade
+                fade.duration = 0.105
+                fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                viewportLayer.add(fade, forKey: photoTransitionKey)
+            }
+            if changedRaster { photoLayer.contents = preview.image }
+            if geometry != layerGeometry {
+                updateLayers(geometry: geometry)
+                layerGeometry = geometry
+            }
+            CATransaction.commit()
+        }
+
+        if reportCamera { scheduleCameraReport() }
+    }
+
+    private var cameraReport: CameraReport? {
+        guard isCurrent, let entry, bounds.width > 0, bounds.height > 0 else { return nil }
+        let desiredPixels = Int(min(6144, ceil(max(size.width, size.height) * min(scale, 1))))
+        let frame = rasterFrame
+        return CameraReport(entry: entry, zoom: scale, fits: cameraScale == nil,
+                            fillsWindow: frame.width >= bounds.width && frame.height >= bounds.height,
+                            desiredPixels: desiredPixels)
+    }
+
+    private func scheduleCameraReport() {
+        guard !cameraReportPending, let report = cameraReport, report != lastCameraReport else { return }
         cameraReportPending = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.cameraReportPending = false
-            guard let entry = self.entry, self.bounds.width > 0, self.bounds.height > 0 else { return }
-            let desiredPixels = Int(min(6144, ceil(max(self.size.width, self.size.height) * min(self.scale, 1))))
-            let frame = self.rasterFrame
-            let fillsWindow = frame.width >= self.bounds.width && frame.height >= self.bounds.height
-            self.onCamera?(self.scale, self.cameraScale == nil, fillsWindow, desiredPixels, entry)
+            guard let report = self.cameraReport, report != self.lastCameraReport else { return }
+            self.lastCameraReport = report
+            self.onCamera?(report.zoom, report.fits, report.fillsWindow, report.desiredPixels, report.entry)
         }
     }
 
-    private func projected(_ rect: CGRect) -> CGRect {
-        let frame = rasterFrame
+    private func projected(_ rect: CGRect, onto frame: CGRect) -> CGRect {
         return CGRect(x: frame.minX + rect.minX * frame.width, y: frame.minY + rect.minY * frame.height,
                       width: rect.width * frame.width, height: rect.height * frame.height)
     }

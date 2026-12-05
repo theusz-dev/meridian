@@ -34,6 +34,8 @@ Use a pinça do trackpad ou a roda do mouse para ampliar. Quando a imagem estive
 
 Quando o zoom preenche toda a janela, o Lume mostra só a imagem. Leve o cursor ao topo para acessar as ferramentas ou pressione Esc para ajustar a imagem e voltar à interface. O botão de informações reúne as dimensões, o formato e o tamanho do arquivo.
 
+O Lume mantém a foto na tela enquanto prepara a próxima e carrega mais detalhes conforme a resolução da janela e o zoom. A transição respeita a opção Reduzir Movimento do macOS.
+
 O recorte e o giro podem ser exportados em PNG ou JPEG, na resolução da imagem de origem. O Lume preserva o arquivo original. Formatos como GIF e TIFF de múltiplas páginas são exibidos como imagem estática.
 
 ## Compilar

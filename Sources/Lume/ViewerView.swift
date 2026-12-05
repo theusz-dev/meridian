@@ -127,26 +127,27 @@ struct ViewerView: View {
                 .padding(.horizontal, compact ? 3 : 7)
 
             Spacer(minLength: 5)
-            if model.preview != nil {
+            if model.current != nil {
+                ZoomToolbar(reading: model.cameraReading, compact: compact, changeCamera: model.changeCamera)
+                    .disabled(model.preview == nil)
                 if compact {
-                    zoomMenu
                     ToolIcon("crop", label: model.cropMode ? "Cancelar recorte (Esc)" : "Recortar (⌘K)",
                              active: model.cropMode, width: 26, action: toggleCrop)
-                        .disabled(model.saving)
+                        .disabled(model.preview == nil || model.saving)
                 } else {
-                    zoomControls
                     toolSeparator
                     ToolIcon("rotate.left", label: "Girar à esquerda (⌘L)", width: 28) { model.rotate(-1) }
-                        .disabled(model.saving)
+                        .disabled(model.preview == nil || model.saving)
                     Button(action: toggleCrop) {
                         Label("Recortar", systemImage: "crop")
                     }
                     .buttonStyle(QuietButton(active: model.cropMode))
-                    .disabled(model.saving)
+                    .disabled(model.preview == nil || model.saving)
                     .help("Recortar (⌘K)")
                     ToolIcon("info.circle", label: "Informações da imagem", active: showingInfo, width: 28) {
                         showingInfo.toggle()
                     }
+                    .disabled(model.preview == nil)
                 }
             }
 
@@ -221,50 +222,6 @@ struct ViewerView: View {
         }
     }
 
-    private var zoomControls: some View {
-        HStack(spacing: 0) {
-            ToolIcon("arrow.up.left.and.arrow.down.right", label: "Ajustar à janela (⌘0)", active: model.isFit, width: 27) {
-                model.changeCamera(.fit)
-            }
-            ToolIcon("minus", label: "Diminuir zoom (⌘−)", width: 25) { model.changeCamera(.farther) }
-            Button {
-                model.changeCamera(!model.isFit && model.zoom == 1 ? .fit : .actual)
-            } label: {
-                Text(zoomPercentage)
-                    .monospacedDigit()
-                    .frame(minWidth: 32)
-            }
-            .buttonStyle(QuietButton(inset: 3))
-            .help("Alternar tamanho real e ajuste à janela (⌘1 / ⌘0)")
-            ToolIcon("plus", label: "Aumentar zoom (⌘+)", width: 25) { model.changeCamera(.closer) }
-        }
-        .fixedSize()
-    }
-
-    private var zoomMenu: some View {
-        Menu {
-            Button("Ajustar à janela") { model.changeCamera(.fit) }
-            Button("Tamanho real") { model.changeCamera(.actual) }
-            Divider()
-            Button("Aumentar zoom") { model.changeCamera(.closer) }
-            Button("Diminuir zoom") { model.changeCamera(.farther) }
-        } label: {
-            HStack(spacing: 3) {
-                Text(zoomPercentage).monospacedDigit()
-                Image(systemName: "chevron.down").font(.system(size: 7, weight: .semibold))
-            }
-            .font(.system(size: 11, weight: .semibold))
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .accessibilityLabel("Zoom, \(zoomPercentage)")
-    }
-
-    private var zoomPercentage: String {
-        model.zoom.map { "\(Int(($0 * 100).rounded()))%" } ?? "—"
-    }
-
     private var imageInfo: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let preview = model.preview, let current = model.current {
@@ -289,19 +246,19 @@ struct ViewerView: View {
             Rectangle()
                 .fill(RadialGradient(colors: [Color(hex: 0x1C1D23), Color(hex: 0x121317)],
                                      center: .center, startRadius: 20, endRadius: 600))
-            if let entry = model.current, let preview = model.preview {
-                ImageCanvas(model: model, entry: entry, preview: preview, insets: insets)
+            if let presented = model.presented {
+                ImageCanvas(model: model, entry: presented.entry, preview: presented.preview, insets: insets,
+                            isCurrent: presented.entry == model.current)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityLabel(entry.name)
+                    .accessibilityLabel(presented.entry.name)
             } else {
                 placeholder
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.top, insets.top)
                     .padding(.leading, insets.left)
             }
-            if model.opening && model.preview != nil {
-                ProgressView().controlSize(.small).padding(10)
-                    .background(chrome, in: RoundedRectangle(cornerRadius: 8))
+            if model.presented != nil && model.preview == nil {
+                PendingPhotoIndicator()
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                     .padding(.trailing, 10)
                     .padding(.top, toolbarHeight + 9)
@@ -461,6 +418,83 @@ struct ViewerView: View {
     }
 
     private var line: some View { Rectangle().fill(divider).frame(height: 1) }
+}
+
+private struct ZoomToolbar: View {
+    @ObservedObject var reading: CameraReading
+    let compact: Bool
+    let changeCamera: (CameraAction) -> Void
+
+    var body: some View {
+        if compact {
+            zoomMenu
+        } else {
+            zoomControls
+        }
+    }
+
+    private var zoomControls: some View {
+        HStack(spacing: 0) {
+            ToolIcon("arrow.up.left.and.arrow.down.right", label: "Ajustar à janela (⌘0)", active: reading.value.fits, width: 27) {
+                changeCamera(.fit)
+            }
+            ToolIcon("minus", label: "Diminuir zoom (⌘−)", width: 25) { changeCamera(.farther) }
+            Button {
+                changeCamera(!reading.value.fits && reading.value.zoom == 1 ? .fit : .actual)
+            } label: {
+                Text(zoomPercentage)
+                    .monospacedDigit()
+                    .frame(minWidth: 32)
+            }
+            .buttonStyle(QuietButton(inset: 3))
+            .help("Alternar tamanho real e ajuste à janela (⌘1 / ⌘0)")
+            ToolIcon("plus", label: "Aumentar zoom (⌘+)", width: 25) { changeCamera(.closer) }
+        }
+        .fixedSize()
+    }
+
+    private var zoomMenu: some View {
+        Menu {
+            Button("Ajustar à janela") { changeCamera(.fit) }
+            Button("Tamanho real") { changeCamera(.actual) }
+            Divider()
+            Button("Aumentar zoom") { changeCamera(.closer) }
+            Button("Diminuir zoom") { changeCamera(.farther) }
+        } label: {
+            HStack(spacing: 3) {
+                Text(zoomPercentage).monospacedDigit()
+                Image(systemName: "chevron.down").font(.system(size: 7, weight: .semibold))
+            }
+            .font(.system(size: 11, weight: .semibold))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel("Zoom, \(zoomPercentage)")
+    }
+
+    private var zoomPercentage: String {
+        reading.value.zoom.map { "\(Int(($0 * 100).rounded()))%" } ?? "—"
+    }
+
+}
+
+private struct PendingPhotoIndicator: View {
+    @State private var visible = false
+
+    var body: some View {
+        ProgressView()
+            .controlSize(.small)
+            .accessibilityLabel("Carregando imagem selecionada")
+            .accessibilityHidden(!visible)
+            .padding(10)
+            .background(chrome, in: RoundedRectangle(cornerRadius: 8))
+            .opacity(visible ? 1 : 0)
+            .task {
+                try? await Task.sleep(for: .milliseconds(180))
+                if !Task.isCancelled { visible = true }
+            }
+    }
 }
 
 private struct FolderSidebar: View {
