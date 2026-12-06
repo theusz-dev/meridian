@@ -29,11 +29,19 @@ xattr -dr com.apple.quarantine /Applications/Meridian.app
 
 ## Usar como visualizador padrão
 
-1. Com o Meridian instalado em **Aplicativos**, selecione uma imagem no Finder e pressione **⌘I** para abrir **Obter Informações**.
+1. Instale o Meridian em **Aplicativos** e abra o app.
+2. Na barra de menus do macOS, escolha **Meridian › Usar como visualizador padrão…**.
+3. Confirme as solicitações do macOS, se aparecerem. O Meridian configura os formatos de imagem compatíveis, como JPG, PNG e HEIC.
+
+### Pelo Finder
+
+Se estiver usando uma versão anterior do Meridian sem essa opção, defina o visualizador padrão pelo Finder.
+
+1. Selecione uma imagem no Finder e pressione **⌘I** para abrir **Obter Informações**.
 2. Em **Abrir com**, escolha **Meridian**. Se ele não aparecer na lista, escolha **Outra…** e selecione o Meridian na pasta **Aplicativos**.
 3. Clique em **Alterar Tudo…** e confirme.
 
-O macOS aplica a mudança ao formato da imagem selecionada. Repita com um arquivo de cada formato que quiser abrir no Meridian, como JPG, PNG e HEIC. [Instruções do Finder no Suporte da Apple](https://support.apple.com/pt-br/guide/mac-help/mh35597/mac).
+Pelo Finder, a mudança vale para o formato da imagem selecionada. Repita com um arquivo de cada formato que quiser abrir no Meridian. [Instruções do Finder no Suporte da Apple](https://support.apple.com/pt-br/guide/mac-help/mh35597/mac).
 
 ## Atualizar
 

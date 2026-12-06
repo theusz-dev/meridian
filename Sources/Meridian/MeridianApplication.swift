@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 @MainActor
 final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemValidation {
@@ -7,6 +8,7 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
     private var viewers: [ObjectIdentifier: ViewerWindowController] = [:]
     private var pendingURLs: [URL] = []
     private var ready = false
+    private var changingDefaultViewer = false
     private var keyMonitor: Any?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -146,6 +148,8 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
                                keyEquivalent: "")
         about.target = NSApp
         appMenu.addItem(about)
+        appMenu.addItem(.separator())
+        item("Usar como visualizador padrão…", #selector(setDefaultViewer), in: appMenu)
         let check = appMenu.addItem(withTitle: "Buscar atualizações…",
                                     action: #selector(UpdateController.checkForUpdates(_:)), keyEquivalent: "")
         check.target = updates
@@ -231,6 +235,7 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         let model = activeViewer?.model
         switch item.action {
+        case #selector(setDefaultViewer): return !changingDefaultViewer
         case #selector(previous): return model?.canGoBack == true
         case #selector(next): return model?.canGoForward == true
         case #selector(rotateLeft), #selector(rotateRight), #selector(saveCopy):
@@ -248,6 +253,61 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
         case #selector(duplicateImage): return model?.current != nil
         case #selector(tileWindows): return tilingPair != nil
         default: return true
+        }
+    }
+
+    @objc private func setDefaultViewer() {
+        guard !changingDefaultViewer else { return }
+        let bundle = Bundle.main
+        let documentTypes = bundle.object(forInfoDictionaryKey: "CFBundleDocumentTypes") as? [[String: Any]] ?? []
+        let imageTypes = documentTypes.flatMap { $0["LSItemContentTypes"] as? [String] ?? [] }
+            .compactMap { UTType($0) }
+            .filter { $0.conforms(to: .image) }
+        guard !imageTypes.isEmpty else {
+            showDefaultViewerResult("Visualizador padrão indisponível nesta cópia",
+                                    message: "Abra o aplicativo Meridian na pasta Aplicativos e tente novamente.",
+                                    style: .warning)
+            return
+        }
+
+        changingDefaultViewer = true
+        Task {
+            defer { changingDefaultViewer = false }
+            let workspace = NSWorkspace.shared
+            let appURL = bundle.bundleURL.resolvingSymlinksInPath()
+            var pendingFormats: [String] = []
+            for type in imageTypes {
+                if workspace.urlForApplication(toOpen: type)?.resolvingSymlinksInPath() == appURL { continue }
+                do {
+                    try await workspace.setDefaultApplication(at: appURL, toOpen: type)
+                } catch {
+                    pendingFormats.append(type.preferredFilenameExtension?.uppercased() ?? type.identifier)
+                }
+            }
+
+            if pendingFormats.isEmpty {
+                showDefaultViewerResult("Meridian é o visualizador padrão",
+                                        message: "As imagens dos formatos compatíveis abrem no Meridian com um clique duplo no Finder.",
+                                        style: .informational)
+            } else {
+                let formats = pendingFormats.joined(separator: ", ")
+                showDefaultViewerResult("Configuração de visualizador padrão incompleta",
+                                        message: "Formatos pendentes: \(formats). Tente novamente ou use Obter Informações › Abrir com › Alterar Tudo… no Finder.",
+                                        style: .warning)
+            }
+        }
+    }
+
+    private func showDefaultViewerResult(_ title: String, message: String, style: NSAlert.Style) {
+        let alert = NSAlert()
+        alert.alertStyle = style
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: "OK")
+        if let window = NSApp.keyWindow, window.attachedSheet == nil, window.sheetParent == nil {
+            alert.beginSheetModal(for: window)
+        } else {
+            alert.runModal()
         }
     }
 
