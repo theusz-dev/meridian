@@ -3,16 +3,18 @@ import CoreImage
 import ImageIO
 import UniformTypeIdentifiers
 
-struct ImageEntry: Identifiable, Hashable, Sendable {
+struct MediaEntry: Identifiable, Hashable, Sendable {
     let url: URL
+    let kind: MediaKind
     let modified: Date?
     let bytes: Int?
     let name: String
     var id: URL { url }
     var cacheKey: String { "\(url.absoluteString)|\(modified?.timeIntervalSinceReferenceDate ?? 0)|\(bytes ?? 0)" }
 
-    init(url: URL, modified: Date?, bytes: Int?) {
+    init(url: URL, kind: MediaKind, modified: Date?, bytes: Int?) {
         self.url = url
+        self.kind = kind
         self.modified = modified
         self.bytes = bytes
         name = url.lastPathComponent
@@ -21,14 +23,18 @@ struct ImageEntry: Identifiable, Hashable, Sendable {
 
 struct FolderContents: Sendable {
     let folder: URL
-    let images: [ImageEntry]
+    let entries: [MediaEntry]
     let selection: URL?
 }
 
+/// Imagem estática que representa um arquivo: a própria foto, o quadro de capa de um vídeo ou a primeira página de um PDF.
 struct ImagePreview: Sendable {
     let image: CGImage
+    /// Tamanho original do conteúdo (pixels da foto, resolução do vídeo, tamanho da página em pontos).
     let pixels: CGSize
     let format: String
+    /// Texto curto exibido sobre a miniatura, como a duração do vídeo ou o número de páginas.
+    var caption: String? = nil
 }
 
 enum CopyFormat: String, CaseIterable {
@@ -43,7 +49,7 @@ enum LibraryError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .unsupported: "Não foi possível ler esta imagem."
+        case .unsupported: "Não foi possível ler este arquivo."
         case .exportFailed: "Não foi possível salvar a cópia."
         case .originalDestination: "Escolha outro nome para preservar a imagem original."
         }
@@ -51,28 +57,15 @@ enum LibraryError: LocalizedError {
 }
 
 enum ImageLibrary {
-    private static let types = (CGImageSourceCopyTypeIdentifiers() as? [String] ?? [])
-        .compactMap { UTType($0) }.filter { $0.conforms(to: .image) }
-    private static let commonExtensions: Set<String> = [
-        "jpg", "jpeg", "jpe", "png", "gif", "tif", "tiff", "heic", "heif", "webp", "avif",
-        "bmp", "ico", "icns", "jp2", "jxl", "dng"
-    ]
     private static let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey,
                                                     .contentModificationDateKey, .fileSizeKey]
     private static let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
 
-    static func accepts(_ url: URL) -> Bool {
-        let ext = url.pathExtension.lowercased()
-        if commonExtensions.contains(ext) { return true }
-        guard let type = UTType(filenameExtension: ext) else { return false }
-        return types.contains { type.conforms(to: $0) }
-    }
-
-    static func inspectFile(_ url: URL) -> ImageEntry? {
+    static func inspectFile(_ url: URL) -> MediaEntry? {
         let file = url.standardizedFileURL
-        guard accepts(file), let values = try? file.resourceValues(forKeys: keys),
-              isImageFile(file, values: values) else { return nil }
-        return entry(file, values: values)
+        guard let kind = MediaTypes.kind(of: file), let values = try? file.resourceValues(forKeys: keys),
+              isRegularFile(file, values: values) else { return nil }
+        return entry(file, kind: kind, values: values)
     }
 
     static func read(_ url: URL) throws -> FolderContents {
@@ -82,28 +75,29 @@ enum ImageLibrary {
         let files = try FileManager.default.contentsOfDirectory(
             at: folder, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles]
         )
-        var images: [ImageEntry] = []
+        var entries: [MediaEntry] = []
         for file in files {
             try Task.checkCancellation()
-            guard accepts(file), let values = try? file.resourceValues(forKeys: keys),
-                  isImageFile(file, values: values) else { continue }
-            images.append(entry(file, values: values))
+            guard let kind = MediaTypes.kind(of: file), let values = try? file.resourceValues(forKeys: keys),
+                  isRegularFile(file, values: values) else { continue }
+            entries.append(entry(file, kind: kind, values: values))
         }
-        if !isDirectory && !images.contains(where: { $0.url == input }) {
+        if !isDirectory && !entries.contains(where: { $0.url == input }) {
+            // Arquivo com extensão desconhecida: aceita se o ImageIO conseguir lê-lo como imagem.
             guard let source = CGImageSourceCreateWithURL(input as CFURL, sourceOptions),
                   CGImageSourceGetCount(source) > 0 else { throw LibraryError.unsupported }
-            images.append(entry(input, values: try input.resourceValues(forKeys: keys)))
+            entries.append(entry(input, kind: .image, values: try input.resourceValues(forKeys: keys)))
         }
         try Task.checkCancellation()
-        images.sort { lhs, rhs in
+        entries.sort { lhs, rhs in
             let order = lhs.name.localizedStandardCompare(rhs.name)
             return order == .orderedSame ? lhs.name < rhs.name : order == .orderedAscending
         }
         try Task.checkCancellation()
-        return FolderContents(folder: folder, images: images, selection: isDirectory ? nil : input)
+        return FolderContents(folder: folder, entries: entries, selection: isDirectory ? nil : input)
     }
 
-    private static func isImageFile(_ url: URL, values: URLResourceValues) -> Bool {
+    private static func isRegularFile(_ url: URL, values: URLResourceValues) -> Bool {
         guard values.isDirectory != true else { return false }
         if values.isSymbolicLink == true {
             return (try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
@@ -111,11 +105,11 @@ enum ImageLibrary {
         return values.isRegularFile == true
     }
 
-    private static func entry(_ url: URL, values: URLResourceValues) -> ImageEntry {
-        ImageEntry(url: url.standardizedFileURL, modified: values.contentModificationDate, bytes: values.fileSize)
+    private static func entry(_ url: URL, kind: MediaKind, values: URLResourceValues) -> MediaEntry {
+        MediaEntry(url: url.standardizedFileURL, kind: kind, modified: values.contentModificationDate, bytes: values.fileSize)
     }
 
-    static func preview(_ entry: ImageEntry, maxPixel: Int, preferEmbedded: Bool = false) -> ImagePreview? {
+    static func preview(_ entry: MediaEntry, maxPixel: Int, preferEmbedded: Bool = false) -> ImagePreview? {
         guard let source = CGImageSourceCreateWithURL(entry.url as CFURL, sourceOptions) else { return nil }
         let index = CGImageSourceGetPrimaryImageIndex(source)
         guard let properties = properties(source, at: index),
@@ -198,7 +192,7 @@ final class ImageCache: @unchecked Sendable {
     }
 
     private struct Request: Hashable {
-        let entry: ImageEntry
+        let entry: MediaEntry
         let kind: Kind
     }
 
@@ -257,19 +251,19 @@ final class ImageCache: @unchecked Sendable {
         zoomQueue.qualityOfService = .utility
     }
 
-    func existingPreview(for entry: ImageEntry) -> ImagePreview? {
+    func existingPreview(for entry: MediaEntry) -> ImagePreview? {
         previews.object(forKey: entry.cacheKey as NSString)?.preview
     }
 
-    func thumbnail(for entry: ImageEntry) async -> ImagePreview? {
+    func thumbnail(for entry: MediaEntry) async -> ImagePreview? {
         await load(Request(entry: entry, kind: .thumbnail))
     }
 
-    func preview(for entry: ImageEntry, prefetch: Bool = false) async -> ImagePreview? {
+    func preview(for entry: MediaEntry, prefetch: Bool = false) async -> ImagePreview? {
         await load(Request(entry: entry, kind: .preview), prefetch: prefetch)
     }
 
-    func detail(for entry: ImageEntry, maxPixel: Int) async -> ImagePreview? {
+    func detail(for entry: MediaEntry, maxPixel: Int) async -> ImagePreview? {
         await load(Request(entry: entry, kind: .detail(min(max(maxPixel, 1), 6144))))
     }
 
@@ -384,7 +378,11 @@ final class ImageCache: @unchecked Sendable {
            let thumbnail = resizedThumbnail(preview, maxPixel: maxPixel) {
             return thumbnail
         }
-        return ImageLibrary.preview(request.entry, maxPixel: maxPixel, preferEmbedded: request.kind == .thumbnail)
+        switch request.entry.kind {
+        case .image: return ImageLibrary.preview(request.entry, maxPixel: maxPixel, preferEmbedded: request.kind == .thumbnail)
+        case .video: return VideoMedia.preview(request.entry, maxPixel: maxPixel)
+        case .pdf: return PDFMedia.preview(request.entry, maxPixel: maxPixel)
+        }
     }
 
     private func resizedThumbnail(_ preview: ImagePreview, maxPixel: Int) -> ImagePreview? {
@@ -401,6 +399,6 @@ final class ImageCache: @unchecked Sendable {
         context.interpolationQuality = .medium
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         guard let thumbnail = context.makeImage() else { return nil }
-        return ImagePreview(image: thumbnail, pixels: preview.pixels, format: preview.format)
+        return ImagePreview(image: thumbnail, pixels: preview.pixels, format: preview.format, caption: preview.caption)
     }
 }

@@ -96,8 +96,7 @@ struct ViewerView: View {
         let insets = NSEdgeInsets(top: 0, left: 0, bottom: model.cropMode ? cropIslandSpace : 0, right: 0)
         return ZStack {
             if let presented = model.presented {
-                ImageCanvas(model: model, entry: presented.entry, preview: presented.preview, insets: insets,
-                            isCurrent: presented.entry == model.current)
+                stage(for: presented, insets: insets)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityLabel(presented.entry.name)
             } else {
@@ -111,6 +110,22 @@ struct ViewerView: View {
                     .padding(.top, 52)
                     .allowsHitTesting(false)
             }
+        }
+    }
+
+    /// Escolhe o visualizador de acordo com o tipo do arquivo.
+    @ViewBuilder
+    private func stage(for presented: PresentedImage, insets: NSEdgeInsets) -> some View {
+        let isCurrent = presented.entry == model.current
+        switch presented.entry.kind {
+        case .image:
+            ImageCanvas(model: model, entry: presented.entry, preview: presented.preview, insets: insets, isCurrent: isCurrent)
+        case .video:
+            VideoStage(model: model, entry: presented.entry, preview: presented.preview, isCurrent: isCurrent)
+                .id(presented.entry.url)
+        case .pdf:
+            PDFStage(model: model, entry: presented.entry, preview: presented.preview, isCurrent: isCurrent)
+                .id(presented.entry.url)
         }
     }
 
@@ -193,7 +208,7 @@ struct ViewerView: View {
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.62))
                         .fixedSize()
-                        .accessibilityLabel("Imagem \(index + 1) de \(model.visibleEntries.count)")
+                        .accessibilityLabel("Arquivo \(index + 1) de \(model.visibleEntries.count)")
                 }
             }
         }
@@ -201,7 +216,7 @@ struct ViewerView: View {
         .frame(height: 30)
         .contentShape(Capsule())
         .onTapGesture(count: 2, perform: model.fitWindowToImage)
-        .help("Clique duas vezes para ajustar a janela à foto")
+        .help("Clique duas vezes para ajustar a janela ao arquivo")
         .glass(in: Capsule())
         .fixedSize(horizontal: false, vertical: true)
         .onHover { hoveringChrome = $0 }
@@ -224,31 +239,31 @@ struct ViewerView: View {
             }
             if compact {
                 ZoomMenu(reading: model.cameraReading, changeCamera: model.changeCamera)
-                    .disabled(model.preview == nil)
+                    .disabled(!model.canZoom)
             } else {
                 ToolIcon("plus.magnifyingglass", label: "Aumentar zoom (⌘+)") { model.changeCamera(.closer) }
-                    .disabled(model.preview == nil)
+                    .disabled(!model.canZoom)
                 ZoomReadout(reading: model.cameraReading, changeCamera: model.changeCamera)
-                    .disabled(model.preview == nil)
+                    .disabled(!model.canZoom)
                 ToolIcon("minus.magnifyingglass", label: "Diminuir zoom (⌘−)") { model.changeCamera(.farther) }
-                    .disabled(model.preview == nil)
+                    .disabled(!model.canZoom)
             }
-            ToolIcon("arrow.up.left.and.arrow.down.right", label: "Ajustar janela à foto (⌥⌘0)", action: model.fitWindowToImage)
-                .disabled(model.preview == nil)
+            ToolIcon("arrow.up.left.and.arrow.down.right", label: "Ajustar janela ao arquivo (⌥⌘0)", action: model.fitWindowToImage)
+                .disabled(!model.canFitWindow)
             columnSeparator
             if !compact {
                 ToolIcon("rotate.left", label: "Girar à esquerda (⌘L)") { model.rotate(-1) }
-                    .disabled(model.preview == nil || model.saving)
+                    .disabled(!model.canRotate)
             }
             ToolIcon("crop", label: "Recortar (⌘K)", action: model.startCrop)
-                .disabled(model.preview == nil || model.saving)
+                .disabled(!model.canCrop)
             if !compact, let current = model.current {
                 ToolIcon("rectangle.split.2x1", label: "Abrir em outra janela para comparar (⇧⌘N)") {
                     model.openInNewWindow(current.url)
                 }
             }
             columnSeparator
-            ToolIcon("info.circle", label: "Informações da imagem", active: showingInfo) { showingInfo.toggle() }
+            ToolIcon("info.circle", label: "Informações do arquivo", active: showingInfo) { showingInfo.toggle() }
                 .disabled(model.preview == nil)
                 .popover(isPresented: $showingInfo, arrowEdge: .leading) { imageInfo }
             moreMenu(compact: compact)
@@ -264,23 +279,23 @@ struct ViewerView: View {
     private func moreMenu(compact: Bool) -> some View {
         Menu {
             Button("Abrir pasta…", action: model.chooseFolder)
-            Button("Abrir imagens…", action: model.chooseImage)
+            Button("Abrir arquivos…", action: model.chooseImage)
             if let current = model.current {
-                Button("Abrir esta imagem em nova janela") { model.openInNewWindow(current.url) }
+                Button("Abrir em nova janela") { model.openInNewWindow(current.url) }
             }
             Button("Atualizar pasta", action: model.refresh)
                 .disabled(model.folder == nil)
             Divider()
-            Button("Ajustar janela à foto", action: model.fitWindowToImage)
-                .disabled(model.preview == nil)
+            Button("Ajustar janela ao arquivo", action: model.fitWindowToImage)
+                .disabled(!model.canFitWindow)
             if compact {
                 Button("Girar à esquerda") { model.rotate(-1) }
-                    .disabled(model.preview == nil || model.saving)
+                    .disabled(!model.canRotate)
             }
             Button("Girar à direita") { model.rotate(1) }
-                .disabled(model.preview == nil || model.saving)
+                .disabled(!model.canRotate)
             Button("Salvar cópia…", action: model.saveCopy)
-                .disabled(model.preview == nil || model.saving)
+                .disabled(!model.canSaveCopy)
             Button("Mostrar no Finder", action: model.reveal)
                 .disabled(model.folder == nil)
         } label: {
@@ -305,7 +320,15 @@ struct ViewerView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .fixedSize(horizontal: false, vertical: true)
                 Divider()
-                LabeledContent("Dimensões", value: "\(Int(model.orientedSize.width)) × \(Int(model.orientedSize.height)) px")
+                switch current.kind {
+                case .image:
+                    LabeledContent("Dimensões", value: "\(Int(model.orientedSize.width)) × \(Int(model.orientedSize.height)) px")
+                case .video:
+                    LabeledContent("Resolução", value: "\(Int(preview.pixels.width)) × \(Int(preview.pixels.height))")
+                    if let caption = preview.caption { LabeledContent("Duração", value: caption) }
+                case .pdf:
+                    if let caption = preview.caption { LabeledContent("Páginas", value: caption) }
+                }
                 LabeledContent("Formato", value: preview.format)
                 if let bytes = current.bytes {
                     LabeledContent("Tamanho", value: ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))
@@ -394,17 +417,17 @@ struct ViewerView: View {
         if model.opening || (model.current != nil && !model.previewFailed) {
             ProgressView()
                 .controlSize(.small)
-                .accessibilityLabel("Carregando imagem")
+                .accessibilityLabel("Carregando arquivo")
         } else if model.previewFailed {
-            message(icon: "exclamationmark.triangle", title: "Imagem indisponível",
+            message(icon: "exclamationmark.triangle", title: "Arquivo indisponível",
                     detail: "Não foi possível ler o arquivo selecionado.")
         } else if model.folder == nil {
             welcome
         } else if model.entries.isEmpty {
-            message(icon: "photo.on.rectangle", title: "Nenhuma imagem na pasta",
-                    detail: "Nenhuma imagem compatível foi encontrada.", action: model.chooseFolder)
+            message(icon: "photo.on.rectangle", title: "Nada para mostrar nesta pasta",
+                    detail: "Nenhuma foto, vídeo ou PDF compatível foi encontrado.", action: model.chooseFolder)
         } else {
-            message(icon: "magnifyingglass", title: "Nenhuma imagem encontrada",
+            message(icon: "magnifyingglass", title: "Nenhum arquivo encontrado",
                     detail: "Experimente outro nome ou extensão.")
         }
     }
@@ -424,12 +447,12 @@ struct ViewerView: View {
                     .accessibilityHidden(true)
                     .padding(.bottom, 23)
             }
-            Text("Abra uma pasta de imagens")
+            Text("Abra uma pasta de fotos")
                 .font(.system(size: compact ? 22 : 26, weight: .semibold))
                 .tracking(-0.65)
                 .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
-            Text("Arraste imagens ou uma pasta para começar.")
+            Text("Arraste fotos, vídeos ou uma pasta para começar.")
                 .font(.system(size: 13))
                 .foregroundStyle(muted)
                 .multilineTextAlignment(.center)
@@ -440,7 +463,7 @@ struct ViewerView: View {
             }
             .buttonStyle(AccentButton())
             .padding(.top, compact ? 16 : 22)
-            Button("Abrir imagens…", action: model.chooseImage)
+            Button("Abrir arquivos…", action: model.chooseImage)
                 .buttonStyle(.plain)
                 .foregroundStyle(muted)
                 .font(.system(size: 12, weight: .medium))
@@ -634,7 +657,7 @@ private struct FilmStrip: View {
         }
         .glass(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Imagens da pasta")
+        .accessibilityLabel("Arquivos da pasta")
     }
 
     private func contentWidth(count: Int) -> CGFloat {
@@ -647,7 +670,7 @@ private struct FilmStrip: View {
 }
 
 private struct FilmFrame: View {
-    let entry: ImageEntry
+    let entry: MediaEntry
     let distance: Int
     let select: () -> Void
     @State private var thumbnail: ImagePreview?
@@ -673,6 +696,9 @@ private struct FilmFrame: View {
                 }
             }
             .frame(width: size.width, height: size.height)
+            .overlay(alignment: .bottomTrailing) {
+                if entry.kind != .image { KindBadge(kind: entry.kind, caption: nil).padding(3) }
+            }
             .clipShape(RoundedRectangle(cornerRadius: selected ? 9 : 7, style: .continuous))
             .overlay {
                 if selected {
@@ -790,7 +816,7 @@ private struct FolderSidebar: View {
                     .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.55))
                     .fixedSize()
-                    .help("\(model.entries.count) imagens na pasta")
+                    .help("\(model.entries.count) arquivos na pasta")
             }
             .padding(.horizontal, 14)
             .frame(height: 40)
@@ -820,6 +846,13 @@ private struct FolderSidebar: View {
                 guard model.searchRequest != nil else { return }
                 searchFocused = true
                 model.finishSearchRequest()
+            }
+
+            if model.availableKinds.count > 1 {
+                KindFilterBar(model: model)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 8)
+                    .disabled(model.cropMode)
             }
 
             ScrollViewReader { proxy in
@@ -852,7 +885,7 @@ private struct FolderSidebar: View {
 
     private var imageCount: String {
         let count = model.entries.count
-        return model.filter.isEmpty ? count.formatted() : "\(model.visibleEntries.count)/\(count)"
+        return model.filter.isEmpty && model.kindFilter == nil ? count.formatted() : "\(model.visibleEntries.count)/\(count)"
     }
 }
 
@@ -861,7 +894,7 @@ private extension String {
 }
 
 private struct ThumbnailRow: View {
-    let entry: ImageEntry
+    let entry: MediaEntry
     let selected: Bool
     let select: () -> Void
     @State private var thumbnail: ImagePreview?
@@ -875,7 +908,7 @@ private struct ThumbnailRow: View {
                     if let thumbnail {
                         Image(decorative: thumbnail.image, scale: 1).resizable().scaledToFill()
                     } else {
-                        Image(systemName: "photo")
+                        Image(systemName: entry.kind == .video ? "film" : entry.kind.symbol)
                             .font(.system(size: 12, weight: .light))
                             .foregroundStyle(secondary)
                             .accessibilityHidden(true)
@@ -883,6 +916,9 @@ private struct ThumbnailRow: View {
                 }
                 .frame(width: 44, height: 30)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(alignment: .bottomTrailing) {
+                    if entry.kind != .image { KindBadge(kind: entry.kind, caption: nil).padding(2) }
+                }
                 .accessibilityHidden(true)
                 Text(entry.url.deletingPathExtension().lastPathComponent)
                     .font(.system(size: 12.5, weight: selected ? .medium : .regular))
@@ -890,6 +926,12 @@ private struct ThumbnailRow: View {
                     .truncationMode(.middle)
                     .foregroundStyle(.white.opacity(selected ? 1 : 0.82))
                 Spacer(minLength: 0)
+                if let caption = thumbnail?.caption {
+                    Text(caption)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.55))
+                        .fixedSize()
+                }
             }
             .padding(5)
             .contentShape(Rectangle())
@@ -1036,5 +1078,52 @@ private struct WindowDragSurface: NSViewRepresentable {
                 window?.standardWindowButton(button)?.isHidden = !showsButtons
             }
         }
+    }
+}
+
+// MARK: - Tipos de arquivo
+
+/// Selo sobre a miniatura que identifica vídeos e PDFs.
+private struct KindBadge: View {
+    let kind: MediaKind
+    let caption: String?
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: kind.symbol)
+                .font(.system(size: 7, weight: .bold))
+            if let caption {
+                Text(caption).font(.system(size: 9, weight: .medium, design: .monospaced))
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 4)
+        .frame(minWidth: 14, minHeight: 14)
+        .background(.black.opacity(0.62), in: Capsule())
+        .accessibilityHidden(true)
+    }
+}
+
+/// Filtro "Todos · Fotos · Vídeos · PDFs", exibido quando a pasta tem mais de um tipo.
+private struct KindFilterBar: View {
+    @ObservedObject var model: ViewerModel
+
+    var body: some View {
+        HStack(spacing: 2) {
+            option("Todos", kind: nil)
+            ForEach(model.availableKinds, id: \.self) { kind in
+                option(kind.filterTitle, kind: kind)
+            }
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Filtrar por tipo")
+    }
+
+    private func option(_ title: String, kind: MediaKind?) -> some View {
+        let active = model.kindFilter == kind
+        return Button(title) { model.kindFilter = kind }
+            .buttonStyle(QuietButton(active: active, inset: 8))
+            .accessibilityAddTraits(active ? .isSelected : [])
     }
 }

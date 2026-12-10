@@ -33,6 +33,32 @@
                 <string>public.jpeg</string><string>public.png</string><string>public.heic</string>
                 <string>public.heif</string><string>com.compuserve.gif</string><string>public.tiff</string>
                 <string>org.webmproject.webp</string><string>public.avif</string><string>com.microsoft.bmp</string>
+                <string>public.heics</string><string>com.adobe.photoshop-image</string><string>com.adobe.raw-image</string>
+                <string>com.canon.cr2-raw-image</string><string>com.canon.cr3-raw-image</string><string>com.canon.crw-raw-image</string>
+                <string>com.nikon.raw-image</string><string>com.nikon.nrw-raw-image</string><string>com.sony.arw-raw-image</string>
+                <string>com.sony.raw-image</string><string>com.sony.sr2-raw-image</string><string>com.fuji.raw-image</string>
+                <string>com.olympus.raw-image</string><string>com.olympus.or-raw-image</string><string>com.panasonic.rw2-raw-image</string>
+                <string>com.panasonic.raw-image</string><string>com.pentax.raw-image</string><string>com.samsung.raw-image</string>
+                <string>com.leica.rwl-raw-image</string><string>com.hasselblad.3fr-raw-image</string><string>com.phaseone.raw-image</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key><string>Vídeo</string>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>public.mpeg-4</string><string>com.apple.m4v-video</string><string>com.apple.quicktime-movie</string>
+                <string>public.3gpp</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key><string>PDF</string>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>com.adobe.pdf</string>
             </array>
         </dict>
     </array>

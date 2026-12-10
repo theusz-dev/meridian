@@ -114,7 +114,7 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
         guard let window = event.window, let model = viewer(for: window)?.model,
               window.attachedSheet == nil else { return event }
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        if modifiers == .command && ["=", "+"].contains(event.charactersIgnoringModifiers ?? ""), model.preview != nil {
+        if modifiers == .command && ["=", "+"].contains(event.charactersIgnoringModifiers ?? ""), model.canZoom {
             model.changeCamera(.closer)
             return nil
         }
@@ -131,6 +131,9 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
                 model.closeSidebarOverlay()
                 return nil
             }
+        }
+        if !(window.firstResponder is NSTextView), !model.cropMode, let handler = model.mediaKeyHandler, handler(event) {
+            return nil
         }
         guard modifiers.isEmpty, !(window.firstResponder is NSTextView) else { return event }
         switch event.keyCode {
@@ -166,7 +169,7 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
 
         let file = section("Arquivo", in: menu)
         item("Nova janela", #selector(newWindow), "n", in: file)
-        item("Abrir imagens…", #selector(openImage), "o", in: file)
+        item("Abrir arquivos…", #selector(openImage), "o", in: file)
         item("Abrir pasta…", #selector(openFolder), "o", modifiers: [.command, .shift], in: file)
         let recent = NSMenu(title: "Abrir recentes")
         recent.delegate = self
@@ -174,7 +177,7 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
         file.addItem(recentItem)
         file.setSubmenu(recent, for: recentItem)
         file.addItem(.separator())
-        item("Abrir imagem atual em nova janela", #selector(duplicateImage), "n", modifiers: [.command, .shift], in: file)
+        item("Abrir arquivo atual em nova janela", #selector(duplicateImage), "n", modifiers: [.command, .shift], in: file)
         item("Salvar cópia…", #selector(saveCopy), "s", modifiers: [.command, .shift], in: file)
         item("Mostrar no Finder", #selector(reveal), "r", modifiers: [.command, .shift], in: file)
         item("Atualizar pasta", #selector(refresh), "r", in: file)
@@ -187,14 +190,14 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
         edit.addItem(withTitle: "Colar", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Selecionar tudo", action: #selector(NSResponder.selectAll(_:)), keyEquivalent: "a")
         edit.addItem(.separator())
-        item("Filtrar imagens", #selector(search), "f", in: edit)
+        item("Filtrar arquivos", #selector(search), "f", in: edit)
         item("Recortar imagem", #selector(toggleCrop), "k", in: edit)
         item("Girar à esquerda", #selector(rotateLeft), "l", in: edit)
         item("Girar à direita", #selector(rotateRight), "l", modifiers: [.command, .shift], in: edit)
 
         let view = section("Visualizar", in: menu)
-        item("Imagem anterior", #selector(previous), in: view)
-        item("Próxima imagem", #selector(next), in: view)
+        item("Arquivo anterior", #selector(previous), in: view)
+        item("Próximo arquivo", #selector(next), in: view)
         view.addItem(.separator())
         item("Ajustar à janela", #selector(fit), "0", in: view)
         item("Ajustar janela à foto", #selector(fitWindow), "0", modifiers: [.command, .option], in: view)
@@ -202,7 +205,7 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
         item("Aumentar zoom", #selector(zoomIn), "+", in: view)
         item("Diminuir zoom", #selector(zoomOut), "-", in: view)
         view.addItem(.separator())
-        item("Mostrar lista de imagens", #selector(toggleSidebar), "s", modifiers: [.command, .option], in: view)
+        item("Mostrar lista de arquivos", #selector(toggleSidebar), "s", modifiers: [.command, .option], in: view)
         view.addItem(withTitle: "Entrar em tela cheia", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
             .keyEquivalentModifierMask = [.command, .control]
 
@@ -238,17 +241,17 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
         case #selector(setDefaultViewer): return !changingDefaultViewer
         case #selector(previous): return model?.canGoBack == true
         case #selector(next): return model?.canGoForward == true
-        case #selector(rotateLeft), #selector(rotateRight), #selector(saveCopy):
-            return model?.preview != nil && model?.saving == false
+        case #selector(rotateLeft), #selector(rotateRight): return model?.canRotate == true
+        case #selector(saveCopy): return model?.canSaveCopy == true
         case #selector(toggleCrop):
             item.title = model?.cropMode == true ? "Cancelar recorte" : "Recortar imagem"
-            return model?.preview != nil && model?.saving == false
-        case #selector(fit), #selector(actual), #selector(zoomIn), #selector(zoomOut): return model?.preview != nil
-        case #selector(fitWindow): return model?.preview != nil && model?.cropMode == false
+            return model?.canCrop == true
+        case #selector(fit), #selector(actual), #selector(zoomIn), #selector(zoomOut): return model?.canZoom == true
+        case #selector(fitWindow): return model?.canFitWindow == true
         case #selector(refresh), #selector(reveal): return model?.folder != nil
         case #selector(search): return model?.folder != nil && model?.cropMode == false
         case #selector(toggleSidebar):
-            item.title = model?.isSidebarShown == true ? "Ocultar lista de imagens" : "Mostrar lista de imagens"
+            item.title = model?.isSidebarShown == true ? "Ocultar lista de arquivos" : "Mostrar lista de arquivos"
             return model?.folder != nil
         case #selector(duplicateImage): return model?.current != nil
         case #selector(tileWindows): return tilingPair != nil

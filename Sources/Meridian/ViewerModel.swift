@@ -16,7 +16,7 @@ enum OpenWindowPolicy {
 }
 
 struct PresentedImage {
-    let entry: ImageEntry
+    let entry: MediaEntry
     let preview: ImagePreview
 }
 
@@ -44,9 +44,9 @@ final class ViewerModel: ObservableObject {
     var onOpenWindows: (([URL], OpenWindowPolicy) -> Void)?
 
     @Published private(set) var folder: URL?
-    @Published private(set) var entries: [ImageEntry] = []
-    @Published private(set) var visibleEntries: [ImageEntry] = []
-    @Published private(set) var current: ImageEntry?
+    @Published private(set) var entries: [MediaEntry] = []
+    @Published private(set) var visibleEntries: [MediaEntry] = []
+    @Published private(set) var current: MediaEntry?
     @Published private(set) var currentIndex: Int?
     @Published private(set) var presented: PresentedImage?
     @Published private(set) var opening = false
@@ -68,6 +68,18 @@ final class ViewerModel: ObservableObject {
             if oldValue != filter && !replacingListing { applyFilter() }
         }
     }
+    /// Tipo escolhido no filtro da lista. `nil` mostra todos.
+    @Published var kindFilter: MediaKind? {
+        didSet {
+            if oldValue != kindFilter && !replacingListing { applyFilter() }
+        }
+    }
+    /// Tipos presentes na pasta, na ordem de `MediaKind.allCases`. O filtro só aparece com mais de um.
+    @Published private(set) var availableKinds: [MediaKind] = []
+
+    /// Tratador de teclas do visualizador atual (vídeo, PDF). Recebe a tecla antes da navegação por ← e →
+    /// e devolve `true` se a consumiu. O visualizador define ao aparecer e limpa ao sumir.
+    var mediaKeyHandler: ((NSEvent) -> Bool)?
 
     let cameraReading = CameraReading()
     var zoom: CGFloat? { cameraReading.value.zoom }
@@ -77,6 +89,17 @@ final class ViewerModel: ObservableObject {
         guard let presented, presented.entry == current else { return nil }
         return presented.preview
     }
+
+    /// Recursos do arquivo atual, ou nenhum enquanto ele carrega.
+    var capabilities: MediaCapabilities? {
+        preview == nil ? nil : current?.kind.capabilities
+    }
+
+    var canZoom: Bool { capabilities?.zoom == true }
+    var canRotate: Bool { capabilities?.rotate == true && !saving }
+    var canCrop: Bool { capabilities?.crop == true && !saving }
+    var canSaveCopy: Bool { capabilities?.saveCopy == true && !saving }
+    var canFitWindow: Bool { capabilities?.fitWindow == true && !cropMode }
 
     private var positions: [URL: Int] = [:]
     private var rotations: [URL: Int] = [:]
@@ -131,13 +154,13 @@ final class ViewerModel: ObservableObject {
     private func choose(onlyFolders: Bool) {
         guard let window = hostWindow, window.attachedSheet == nil else { return }
         let panel = NSOpenPanel()
-        panel.title = onlyFolders ? "Abrir pasta de imagens" : "Abrir imagens"
+        panel.title = onlyFolders ? "Abrir pasta" : "Abrir arquivos"
         panel.prompt = "Abrir"
         panel.canChooseDirectories = onlyFolders
         panel.canChooseFiles = !onlyFolders
         panel.allowsMultipleSelection = !onlyFolders
         panel.directoryURL = folder
-        if !onlyFolders { panel.allowedContentTypes = [.image] }
+        if !onlyFolders { panel.allowedContentTypes = MediaKind.allCases.flatMap(\.contentTypes) }
         panel.beginSheetModal(for: window) { [weak self] result in
             guard result == .OK, let self else { return }
             if onlyFolders {
@@ -173,7 +196,7 @@ final class ViewerModel: ObservableObject {
             switch result {
             case let .success(contents):
                 let preferred = (refreshing || earlyEntry != nil) ? self.current?.url ?? contents.selection : contents.selection
-                self.replaceListing(folder: contents.folder, images: contents.images, clearFilter: !refreshing && earlyEntry == nil)
+                self.replaceListing(folder: contents.folder, entries: contents.entries, clearFilter: !refreshing && earlyEntry == nil)
                 let entry = preferred.flatMap { self.positions[$0] }.map { self.visibleEntries[$0] }
                 self.select(entry ?? self.visibleEntries.first, force: !refreshing && earlyEntry == nil)
                 if earlyEntry != nil { self.prefetchNeighbors() }
@@ -185,22 +208,27 @@ final class ViewerModel: ObservableObject {
         }
     }
 
-    private func showFileBeforeListing(_ entry: ImageEntry) {
+    private func showFileBeforeListing(_ entry: MediaEntry) {
         let folder = entry.url.deletingLastPathComponent()
-        replaceListing(folder: folder, images: [entry], clearFilter: true)
+        replaceListing(folder: folder, entries: [entry], clearFilter: true)
         select(entry, force: true)
     }
 
-    private func replaceListing(folder: URL, images: [ImageEntry], clearFilter: Bool) {
+    private func replaceListing(folder: URL, entries: [MediaEntry], clearFilter: Bool) {
         if self.folder != folder { rotations.removeAll() }
         self.folder = folder
-        entries = images
+        self.entries = entries
+        let kinds = Set(entries.map(\.kind))
+        availableKinds = MediaKind.allCases.filter { kinds.contains($0) }
+        replacingListing = true
         if clearFilter {
-            replacingListing = true
             filter = ""
-            replacingListing = false
             clearNotice()
         }
+        if clearFilter || kindFilter.map({ !kinds.contains($0) }) == true || availableKinds.count < 2 {
+            kindFilter = nil
+        }
+        replacingListing = false
         applyFilter(selectImage: false)
     }
 
@@ -210,7 +238,10 @@ final class ViewerModel: ObservableObject {
 
     private func applyFilter(selectImage: Bool = true) {
         let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
-        visibleEntries = query.isEmpty ? entries : entries.filter { $0.name.localizedStandardContains(query) }
+        visibleEntries = entries.filter { entry in
+            (kindFilter == nil || entry.kind == kindFilter)
+                && (query.isEmpty || entry.name.localizedStandardContains(query))
+        }
         positions = Dictionary(uniqueKeysWithValues: visibleEntries.enumerated().map { ($0.element.url, $0.offset) })
         currentIndex = current.flatMap { positions[$0.url] }
         if selectImage && currentIndex == nil { select(visibleEntries.first) }
@@ -257,7 +288,7 @@ final class ViewerModel: ObservableObject {
         isPhotoOnly = false
     }
 
-    func select(_ entry: ImageEntry?, force: Bool = false) {
+    func select(_ entry: MediaEntry?, force: Bool = false) {
         guard force || current != entry else { return }
         stopCrop()
         previewTask?.cancel()
@@ -308,7 +339,7 @@ final class ViewerModel: ObservableObject {
     }
 
     func cameraChanged(zoom: CGFloat, fits: Bool, fillsWindow: Bool = false, desiredPixels: Int, entry: URL) {
-        guard entry == current?.url, let preview else { return }
+        guard entry == current?.url, current?.kind == .image, let preview else { return }
         cameraReading.update(zoom: zoom, fits: fits)
         if !fillsWindow { keepToolsVisible = false }
         let photoOnly = !fits && fillsWindow && !cropMode && !keepToolsVisible
@@ -342,7 +373,7 @@ final class ViewerModel: ObservableObject {
     }
 
     func rotate(_ delta: Int) {
-        guard preview != nil, let current, !saving else { return }
+        guard canRotate, let current else { return }
         turns = (turns + delta + 4) % 4
         rotations[current.url] = turns
         if cropMode {
@@ -353,7 +384,7 @@ final class ViewerModel: ObservableObject {
     }
 
     func startCrop() {
-        guard preview != nil, !cropMode, !saving else { return }
+        guard canCrop, !cropMode else { return }
         closeSidebarOverlay()
         cropRect = CropGeometry.initial
         cropRatio = .free
@@ -380,7 +411,7 @@ final class ViewerModel: ObservableObject {
     }
 
     func saveCopy() {
-        guard let current, preview != nil, !saving, let window = hostWindow,
+        guard let current, canSaveCopy, let window = hostWindow,
               window.attachedSheet == nil else { return }
         let rect = cropMode ? cropRect : CropGeometry.full
         let ratio: CropRatio = cropMode ? cropRatio : .free
@@ -431,9 +462,9 @@ final class ViewerModel: ObservableObject {
         }
     }
 
-    /// Redimensiona a janela para a proporção da foto, mantendo uma área parecida com a atual.
+    /// Redimensiona a janela para a proporção do arquivo, mantendo uma área parecida com a atual.
     func fitWindowToImage() {
-        guard let window = hostWindow, preview != nil, !cropMode, !window.styleMask.contains(.fullScreen),
+        guard let window = hostWindow, canFitWindow, !window.styleMask.contains(.fullScreen),
               let screen = window.screen ?? NSScreen.main else { return }
         let pixels = orientedSize
         guard pixels.width > 0, pixels.height > 0 else { return }
@@ -510,6 +541,7 @@ final class ViewerModel: ObservableObject {
         detailTask?.cancel()
         prefetchTask?.cancel()
         noticeTask?.cancel()
+        mediaKeyHandler = nil
     }
 
     private func showNotice(_ message: String) {

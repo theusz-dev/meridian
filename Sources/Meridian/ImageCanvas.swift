@@ -5,7 +5,7 @@ import SwiftUI
 struct ImageCanvas: NSViewRepresentable {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: ViewerModel
-    let entry: ImageEntry
+    let entry: MediaEntry
     let preview: ImagePreview
     let insets: NSEdgeInsets
     var isCurrent = true
