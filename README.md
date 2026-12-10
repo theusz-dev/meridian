@@ -109,7 +109,7 @@ O recorte e o giro podem ser exportados em PNG ou JPEG, na resolução da imagem
 ## Formatos
 
 - **Fotos:** JPG, PNG, HEIC, WebP, AVIF, TIFF, BMP, PSD, RAW de câmeras (DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2 e outros que o macOS reconhece).
-- **Imagens animadas:** GIF, PNG animado (APNG), WebP animado e HEICS, em loop. Com **Reduzir Movimento** ativo no macOS, aparecem paradas.
+- **Imagens animadas:** GIF, PNG animado (APNG), WebP animado e HEICS se movem como no navegador, repetindo o número de vezes gravado no arquivo. Com **Reduzir Movimento** ativo no macOS, aparecem paradas.
 - **Vídeos:** MP4, MOV, M4V e 3GP, nos codecs que o macOS reproduz (como H.264, HEVC e ProRes). WebM e MKV não são compatíveis.
 - **PDF:** leitura com rolagem contínua, zoom e seleção de texto. Rotação, recorte e Salvar cópia ficam disponíveis só para fotos.
 
