@@ -4,8 +4,8 @@
 
 <h1 align="center">Meridian</h1>
 
-<p align="center"><strong>Suas imagens, no ponto mais alto.</strong><br>
-Visualizador de imagens nativo, rápido e minimalista para macOS.</p>
+<p align="center"><strong>Suas fotos e vídeos, no ponto mais alto.</strong><br>
+Visualizador de fotos e vídeos nativo, rápido e minimalista para macOS.</p>
 
 <p align="center">
   <a href="https://github.com/theusz-dev/meridian/releases/latest/download/Meridian-macOS.zip"><strong>Baixar para Mac</strong></a> ·
@@ -13,7 +13,7 @@ Visualizador de imagens nativo, rápido e minimalista para macOS.</p>
   <a href="https://github.com/theusz-dev/meridian/releases">Versões</a>
 </p>
 
-O Meridian abre suas fotos na hora e sai do caminho. Navegue por pastas inteiras, compare imagens lado a lado em janelas independentes, amplie até o último pixel e recorte ou gire sem nunca alterar o arquivo original. Funciona no macOS 14 ou posterior, em Macs com Apple Silicon e Intel. Interface em português.
+O Meridian abre suas fotos e vídeos na hora e sai do caminho. Navegue por pastas inteiras, compare imagens lado a lado em janelas independentes, amplie até o último pixel e recorte ou gire sem nunca alterar o arquivo original. GIFs e PNGs animados se movem, vídeos tocam com controles próprios, e PDFs também abrem para uma consulta rápida. Funciona no macOS 14 ou posterior, em Macs com Apple Silicon e Intel. Interface em português.
 
 ## Instalar
 
@@ -31,7 +31,10 @@ xattr -dr com.apple.quarantine /Applications/Meridian.app
 
 1. Instale o Meridian em **Aplicativos** e abra o app.
 2. Na barra de menus do macOS, escolha **Meridian › Usar como visualizador padrão…**.
-3. Confirme as solicitações do macOS, se aparecerem. O Meridian configura os formatos de imagem compatíveis, como JPG, PNG e HEIC.
+3. Marque o que deve abrir no Meridian: **Imagens**, **Vídeos** e **Documentos PDF**. Na primeira vez, imagens e vídeos já vêm marcados. Clique em **Definir**.
+4. Confirme as solicitações do macOS, se aparecerem.
+
+Para voltar a usar outro app em uma categoria, use **Obter Informações › Abrir com › Alterar Tudo…** no Finder, como descrito abaixo.
 
 ### Pelo Finder
 
@@ -41,7 +44,7 @@ Se estiver usando uma versão anterior do Meridian sem essa opção, defina o vi
 2. Em **Abrir com**, escolha **Meridian**. Se ele não aparecer na lista, escolha **Outra…** e selecione o Meridian na pasta **Aplicativos**.
 3. Clique em **Alterar Tudo…** e confirme.
 
-Pelo Finder, a mudança vale para o formato da imagem selecionada. Repita com um arquivo de cada formato que quiser abrir no Meridian. [Instruções do Finder no Suporte da Apple](https://support.apple.com/pt-br/guide/mac-help/mh35597/mac).
+Pelo Finder, a mudança vale para o formato do arquivo selecionado. Repita com um arquivo de cada formato que quiser abrir no Meridian. [Instruções do Finder no Suporte da Apple](https://support.apple.com/pt-br/guide/mac-help/mh35597/mac).
 
 ## Atualizar
 
@@ -53,9 +56,9 @@ No aviso, você pode optar por **Baixar e instalar atualizações futuras automa
 
 ## Usar
 
-Abra uma pasta para navegar pelas imagens em ordem natural de nome. Você pode filtrar a lista pelo nome do arquivo.
+Abra uma pasta para navegar pelas fotos, vídeos e PDFs em ordem natural de nome. Você pode filtrar a lista pelo nome do arquivo. Quando a pasta tem mais de um tipo, botões **Todos · Fotos · Vídeos · PDFs** aparecem acima da lista, e as setas ← e → passam só pelos arquivos do tipo escolhido. Nas miniaturas, vídeos mostram ▶ e a duração, e PDFs mostram o número de páginas.
 
-Arraste uma imagem para uma janela do Meridian para abri-la ali. Ao arrastar várias imagens de uma vez, selecionar vários arquivos com ⌘O ou abrir uma seleção pelo Finder, cada arquivo abre em uma janela com navegação, zoom, rotação e recorte próprios. Uma janela vazia pode receber a primeira imagem. Para comparar fotos da mesma pasta, clique com o botão direito em uma miniatura e escolha **Abrir em nova janela**.
+Arraste um arquivo para uma janela do Meridian para abri-lo ali. Ao arrastar vários arquivos de uma vez, selecionar vários com ⌘O ou abrir uma seleção pelo Finder, cada arquivo abre em uma janela com navegação, zoom, rotação e recorte próprios. Uma janela vazia pode receber o primeiro arquivo. Para comparar fotos da mesma pasta, clique com o botão direito em uma miniatura e escolha **Abrir em nova janela**.
 
 Abra o menu **Janela** e escolha **Colocar duas janelas lado a lado** para organizar a janela ativa e outra janela visível na mesma tela. Também é possível mover e redimensionar cada janela livremente.
 
@@ -64,20 +67,36 @@ Abra o menu **Janela** e escolha **Colocar duas janelas lado a lado** para organ
 | Ação | Atalho |
 | --- | --- |
 | Nova janela | ⌘N |
-| Abrir uma ou várias imagens | ⌘O |
+| Abrir um ou vários arquivos | ⌘O |
 | Abrir pasta | ⇧⌘O |
-| Abrir a imagem atual em outra janela | ⇧⌘N |
+| Abrir o arquivo atual em outra janela | ⇧⌘N |
 | Colocar duas janelas lado a lado | ⌥⌘T |
-| Imagem anterior ou seguinte | ← ou → |
-| Filtrar imagens | ⌘F |
+| Arquivo anterior ou seguinte | ← ou → |
+| Filtrar arquivos | ⌘F |
 | Ajustar à janela ou exibir a 100% | ⌘0 ou ⌘1 |
 | Ajustar a janela ao tamanho da foto | ⌥⌘0 ou clique duplo no nome da foto |
 | Aumentar ou diminuir zoom | ⌘+ ou ⌘− |
 | Girar à esquerda ou à direita | ⌘L ou ⇧⌘L |
 | Recortar | ⌘K |
 | Cancelar recorte ou ajustar a imagem à janela | Esc |
-| Mostrar ou ocultar a lista de imagens | ⌥⌘S |
+| Mostrar ou ocultar a lista de arquivos | ⌥⌘S |
 | Salvar cópia | ⇧⌘S |
+
+### Vídeos
+
+| Ação | Atalho |
+| --- | --- |
+| Reproduzir ou pausar | Espaço ou clique no vídeo |
+| Voltar ou avançar 5 segundos | ⇧← ou ⇧→ |
+| Ativar ou desativar o som | M |
+
+### PDFs
+
+| Ação | Atalho |
+| --- | --- |
+| Rolar o documento | ↑ ou ↓ |
+| Página anterior ou seguinte | Page Up ou Page Down |
+| Ajustar à janela, 100%, aumentar ou diminuir zoom | ⌘0, ⌘1, ⌘+ ou ⌘− |
 
 Use a pinça do trackpad ou a roda do mouse para ampliar. Quando a imagem estiver ampliada, arraste para mover. No recorte, arraste os cantos para redimensionar ou arraste a área selecionada para movê-la.
 
@@ -85,7 +104,14 @@ A foto ocupa a janela inteira. Os controles flutuam sobre ela em vidro: o nome n
 
 O Meridian mantém a foto na tela enquanto prepara a próxima e carrega mais detalhes conforme a resolução da janela e o zoom. A transição respeita a opção Reduzir Movimento do macOS.
 
-O recorte e o giro podem ser exportados em PNG ou JPEG, na resolução da imagem de origem. O Meridian preserva o arquivo original. Formatos como GIF e TIFF de múltiplas páginas são exibidos como imagem estática.
+O recorte e o giro podem ser exportados em PNG ou JPEG, na resolução da imagem de origem. O Meridian preserva o arquivo original. Em imagens animadas, o recorte e a cópia usam o quadro principal. TIFF de múltiplas páginas aparece como imagem estática.
+
+## Formatos
+
+- **Fotos:** JPG, PNG, HEIC, WebP, AVIF, TIFF, BMP, PSD, RAW de câmeras (DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2 e outros que o macOS reconhece).
+- **Imagens animadas:** GIF, PNG animado (APNG), WebP animado e HEICS, em loop. Com **Reduzir Movimento** ativo no macOS, aparecem paradas.
+- **Vídeos:** MP4, MOV, M4V e 3GP, nos codecs que o macOS reproduz (como H.264, HEVC e ProRes). WebM e MKV não são compatíveis.
+- **PDF:** leitura com rolagem contínua, zoom e seleção de texto. Rotação, recorte e Salvar cópia ficam disponíveis só para fotos.
 
 ## Compilar
 

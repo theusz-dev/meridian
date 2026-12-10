@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Meridian · Visualizador de imagens para Mac</title>
-<meta name="description" content="Suas fotos no Mac, do jeito que deveria ser. Um visualizador gratuito, rápido e silencioso para navegar pastas inteiras, comparar imagens lado a lado e recortar sem tocar no original.">
-<meta property="og:title" content="Meridian · Visualizador de imagens para Mac">
-<meta property="og:description" content="Suas fotos no Mac, do jeito que deveria ser. Grátis e de código aberto, para macOS 14 ou mais recente.">
+<title>Meridian · Visualizador de fotos e vídeos para Mac</title>
+<meta name="description" content="Suas fotos e vídeos no Mac, do jeito que deveria ser. Um visualizador gratuito, rápido e silencioso para navegar pastas inteiras, comparar imagens lado a lado, assistir vídeos e recortar sem tocar no original.">
+<meta property="og:title" content="Meridian · Visualizador de fotos e vídeos para Mac">
+<meta property="og:description" content="Suas fotos e vídeos no Mac, do jeito que deveria ser. Grátis e de código aberto, para macOS 14 ou mais recente.">
 <meta property="og:image" content="https://theusz-dev.github.io/meridian/assets/og.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#101215">
@@ -478,8 +478,8 @@ footer .credits { margin-top: 18px; line-height: 1.8; max-width: 900px; }
   <div class="ambient" aria-hidden="true"><img alt=""><img alt=""></div>
   <div class="wrap">
     <div class="hero-copy">
-      <h1>Suas fotos no Mac,<br><em>do jeito que deveria ser.</em></h1>
-      <p class="lede">Um visualizador rápido e silencioso para navegar pastas inteiras, comparar imagens lado a lado e recortar sem tocar no original.</p>
+      <h1>Suas fotos e vídeos no Mac,<br><em>do jeito que deveria ser.</em></h1>
+      <p class="lede">Um visualizador rápido e silencioso para navegar pastas inteiras, comparar imagens lado a lado, assistir vídeos e recortar sem tocar no original.</p>
       <div class="cta">
         <a class="btn primary" href="https://github.com/theusz-dev/meridian/releases/latest/download/Meridian-macOS.zip"><svg><use href="#i-down"/></svg>Baixar para macOS</a>
         <a class="btn ghost glass" href="https://github.com/theusz-dev/meridian"><svg><use href="#i-gh"/></svg>Ver no GitHub</a>
@@ -648,7 +648,7 @@ footer .credits { margin-top: 18px; line-height: 1.8; max-width: 900px; }
     <dl class="facts">
       <div class="fact reveal">
         <dt><svg><use href="#i-image"/></svg>Formatos</dt>
-        <dd><strong>Abre o que o Mac abre</strong><span>JPG, PNG, HEIC, WebP, AVIF, TIFF, GIF, DNG e os outros formatos de imagem que o macOS reconhece. GIFs animados aparecem parados.</span></dd>
+        <dd><strong>Fotos, vídeos e PDFs</strong><span>JPG, PNG, HEIC, WebP, AVIF, TIFF, PSD e RAW de câmeras. GIFs e PNGs animados se movem. Vídeos MP4, MOV e M4V tocam com controles próprios. PDFs abrem para uma consulta rápida. WebM e MKV não são compatíveis.</span></dd>
       </div>
       <div class="fact reveal">
         <dt><svg><use href="#i-copy"/></svg>Seus arquivos</dt>
@@ -691,7 +691,7 @@ footer .credits { margin-top: 18px; line-height: 1.8; max-width: 900px; }
 
     <div class="tabs glass reveal" role="tablist" aria-label="Instruções">
       <button type="button" role="tab" id="tab-instalar" aria-controls="p-instalar" aria-selected="true">Instalar</button>
-      <button type="button" role="tab" id="tab-padrao" aria-controls="visualizador-padrao" aria-selected="false">Abrir fotos sempre no Meridian</button>
+      <button type="button" role="tab" id="tab-padrao" aria-controls="visualizador-padrao" aria-selected="false">Abrir sempre no Meridian</button>
       <button type="button" role="tab" id="tab-atualizar" aria-controls="atualizar" aria-selected="false">Atualizar</button>
     </div>
 
@@ -709,13 +709,13 @@ footer .credits { margin-top: 18px; line-height: 1.8; max-width: 900px; }
     </div>
 
     <div class="panel" id="visualizador-padrao" role="tabpanel" aria-labelledby="tab-padrao" hidden>
-      <p class="intro">Defina o Meridian como visualizador padrão dos formatos de imagem compatíveis.</p>
+      <p class="intro">Escolha o que abre no Meridian com um clique duplo no Finder: imagens, vídeos, PDFs ou só parte deles.</p>
       <div class="steps">
         <div class="step"><h3>Abra o Meridian</h3><p>Instale o Meridian em <strong>Aplicativos</strong> e abra o app.</p></div>
         <div class="step"><h3>Use o menu do app</h3><p>Na barra de menus, escolha <strong>Meridian › Usar como visualizador padrão…</strong>.</p></div>
-        <div class="step"><h3>Confirme no macOS</h3><p>Confirme as solicitações que aparecerem para definir o Meridian como padrão de formatos como JPG, PNG e HEIC.</p></div>
+        <div class="step"><h3>Escolha as categorias</h3><p>Marque <strong>Imagens</strong>, <strong>Vídeos</strong> e <strong>Documentos PDF</strong> como preferir, clique em <strong>Definir</strong> e confirme as solicitações do macOS, se aparecerem.</p></div>
       </div>
-      <p class="term-note">Em versões anteriores do Meridian, selecione uma imagem no Finder e pressione <kbd>⌘</kbd><kbd>I</kbd>. Em <strong>Abrir com</strong>, escolha <strong>Meridian</strong>, clique em <strong>Alterar Tudo…</strong> e confirme. Repita com um arquivo de cada formato que quiser abrir no app. <a href="https://support.apple.com/pt-br/guide/mac-help/mh35597/mac">Veja o guia do Finder no Suporte da Apple.</a></p>
+      <p class="term-note">Para voltar a usar outro app, ou em versões anteriores do Meridian, selecione um arquivo no Finder e pressione <kbd>⌘</kbd><kbd>I</kbd>. Em <strong>Abrir com</strong>, escolha <strong>Meridian</strong>, clique em <strong>Alterar Tudo…</strong> e confirme. Repita com um arquivo de cada formato que quiser abrir no app. <a href="https://support.apple.com/pt-br/guide/mac-help/mh35597/mac">Veja o guia do Finder no Suporte da Apple.</a></p>
     </div>
 
     <div class="panel" id="atualizar" role="tabpanel" aria-labelledby="tab-atualizar" hidden>
@@ -734,7 +734,7 @@ footer .credits { margin-top: 18px; line-height: 1.8; max-width: 900px; }
   <img id="photo-fjord" src="assets/fotos/1015.webp" alt="" loading="lazy">
   <div class="wrap reveal">
     <img class="icon" src="assets/icon-512.png?v=preto-e-gelo" alt="Ícone do Meridian" width="112" height="112">
-    <h2>Experimente com<br>as suas fotos.</h2>
+    <h2>Experimente com<br>as suas fotos e vídeos.</h2>
     <p>Grátis, para macOS 14 ou mais recente.</p>
     <div class="cta">
       <a class="btn primary" href="https://github.com/theusz-dev/meridian/releases/latest/download/Meridian-macOS.zip"><svg><use href="#i-down"/></svg>Baixar o Meridian</a>
