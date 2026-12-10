@@ -49,7 +49,8 @@ struct ViewerView: View {
         .onChange(of: model.isPhotoOnly) { _, photoOnly in if photoOnly { activity.hideSoon() } }
         .onChange(of: model.current?.url) { _, _ in showingInfo = false }
         .task(id: model.current?.url) {
-            guard let entry = model.current else { ambient = nil; return }
+            // A página branca de um PDF deixaria o fundo claro demais; ele fica só com a cor do tema.
+            guard let entry = model.current, entry.kind != .pdf else { ambient = nil; return }
             let thumbnail = await ImageCache.shared.thumbnail(for: entry)
             guard !Task.isCancelled else { return }
             let neutralThumbnail = thumbnail.flatMap { MeridianTheme.ambientImage($0.image) }

@@ -477,7 +477,8 @@ final class ViewerModel: ObservableObject {
         var width = (current.width * current.height * aspect).squareRoot()
         var height = width / aspect
 
-        let backing = window.backingScaleFactor
+        // Fotos e vídeos medem em pixels; o PDF já informa o tamanho da página em pontos.
+        let backing = self.current?.kind == .pdf ? 1 : window.backingScaleFactor
         if width > pixels.width / backing {
             width = pixels.width / backing
             height = pixels.height / backing
