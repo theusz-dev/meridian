@@ -82,6 +82,10 @@ final class ViewerModel: ObservableObject {
     var mediaKeyHandler: ((NSEvent) -> Bool)?
 
     let cameraReading = CameraReading()
+    /// Estado compartilhado entre o visualizador de vídeo e seus controles.
+    let video = VideoPlayback()
+    /// Estado compartilhado entre o visualizador de PDF e seus controles.
+    let pdf = PDFNavigation()
     var zoom: CGFloat? { cameraReading.value.zoom }
     var isFit: Bool { cameraReading.value.fits }
 

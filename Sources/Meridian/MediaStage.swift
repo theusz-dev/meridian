@@ -15,6 +15,19 @@ struct PosterStage: View {
     }
 }
 
+/// Controles próprios do tipo atual, exibidos acima da tira de miniaturas junto com os demais controles.
+struct MediaControls: View {
+    @ObservedObject var model: ViewerModel
+
+    var body: some View {
+        switch model.current?.kind {
+        case .video: VideoControls(model: model)
+        case .pdf: PDFControls(model: model)
+        default: EmptyView()
+        }
+    }
+}
+
 enum QuickLookPreview {
     /// Gera uma miniatura pelo Quick Look, como o Finder faz. Bloqueia a thread atual; chame fora da principal.
     static func make(_ entry: MediaEntry, maxPixel: Int) -> ImagePreview? {

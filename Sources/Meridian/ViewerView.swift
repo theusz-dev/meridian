@@ -178,6 +178,13 @@ struct ViewerView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             }
 
+            if model.current != nil && !model.cropMode {
+                MediaControls(model: model)
+                    .padding(.bottom, stripSpace)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .onHover { hoveringChrome = $0 }
+            }
+
             if let notice = model.notice {
                 Label(notice, systemImage: "checkmark.circle")
                     .font(.system(size: 12, weight: .medium))

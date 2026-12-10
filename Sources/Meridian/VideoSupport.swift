@@ -21,3 +21,14 @@ struct VideoStage: View {
         PosterStage(preview: preview)
     }
 }
+
+/// Estado da reprodução compartilhado entre `VideoStage` e `VideoControls`.
+@MainActor
+final class VideoPlayback: ObservableObject {}
+
+/// Controles de reprodução exibidos acima da tira de miniaturas.
+struct VideoControls: View {
+    @ObservedObject var model: ViewerModel
+
+    var body: some View { EmptyView() }
+}

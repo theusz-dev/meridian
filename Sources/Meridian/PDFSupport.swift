@@ -21,3 +21,14 @@ struct PDFStage: View {
         PosterStage(preview: preview)
     }
 }
+
+/// Estado da navegação compartilhado entre `PDFStage` e `PDFControls`.
+@MainActor
+final class PDFNavigation: ObservableObject {}
+
+/// Controles de página exibidos acima da tira de miniaturas.
+struct PDFControls: View {
+    @ObservedObject var model: ViewerModel
+
+    var body: some View { EmptyView() }
+}
