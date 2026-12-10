@@ -11,7 +11,7 @@ struct VideoControls: View {
     }
 }
 
-/// Barra em vidro: reproduzir/pausar, tempo, linha do tempo arrastável, duração e mudo.
+/// Barra em vidro: reproduzir/pausar, tempo, linha do tempo arrastável, duração, repetir e mudo.
 private struct VideoControlBar: View {
     @ObservedObject var playback: VideoPlayback
     let url: URL
@@ -24,6 +24,11 @@ private struct VideoControlBar: View {
                                  action: playback.togglePlay)
                     .disabled(playback.failed)
                 VideoTimeline(playback: playback, clock: playback.clock)
+                VideoRoundButton(symbol: "repeat",
+                                 label: playback.isLooping ? "Desativar repetição (R)" : "Repetir (R)",
+                                 active: playback.isLooping,
+                                 action: playback.toggleLoop)
+                    .accessibilityAddTraits(playback.isLooping ? .isSelected : [])
                 VideoRoundButton(symbol: playback.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
                                  label: playback.isMuted ? "Ativar som (M)" : "Silenciar (M)",
                                  active: playback.isMuted,

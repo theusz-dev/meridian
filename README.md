@@ -13,7 +13,7 @@ Visualizador de fotos e vídeos nativo, rápido e minimalista para macOS.</p>
   <a href="https://github.com/theusz-dev/meridian/releases">Versões</a>
 </p>
 
-O Meridian abre suas fotos e vídeos na hora e sai do caminho. Navegue por pastas inteiras, compare imagens lado a lado em janelas independentes, amplie até o último pixel e recorte ou gire sem nunca alterar o arquivo original. GIFs e PNGs animados se movem, vídeos tocam com controles próprios, e PDFs também abrem para uma consulta rápida. Funciona no macOS 14 ou posterior, em Macs com Apple Silicon e Intel. Interface em português.
+O Meridian abre suas fotos e vídeos na hora e sai do caminho. Navegue por pastas inteiras, compare imagens lado a lado em janelas independentes, amplie até o último pixel e recorte ou gire sem nunca alterar o arquivo original. GIFs e PNGs animados se movem, vídeos tocam com controles próprios e podem repetir sem parar, e PDFs também abrem para uma consulta rápida. Funciona no macOS 14 ou posterior, em Macs com Apple Silicon e Intel. Interface em português.
 
 ## Instalar
 
@@ -89,6 +89,7 @@ Abra o menu **Janela** e escolha **Colocar duas janelas lado a lado** para organ
 | Reproduzir ou pausar | Espaço ou clique no vídeo |
 | Voltar ou avançar 5 segundos | ⇧← ou ⇧→ |
 | Ativar ou desativar o som | M |
+| Repetir o vídeo ao terminar | R ou botão de repetir |
 
 ### PDFs
 

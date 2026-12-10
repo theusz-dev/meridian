@@ -22,6 +22,8 @@ final class VideoPlayback: ObservableObject {
     /// Mudo e volume valem para a janela inteira e passam de um vídeo para o próximo.
     @Published private(set) var isMuted = false
     @Published private(set) var volume: Float = 1
+    /// Recomeça do início ao terminar. Vale para a janela inteira, como o mudo.
+    @Published private(set) var isLooping = false
     let clock = VideoClock()
 
     var isLoaded: Bool { player != nil && !failed && duration > 0 }
@@ -127,6 +129,13 @@ final class VideoPlayback: ObservableObject {
 
     private func reachedEnd(of player: AVPlayer) {
         guard player === self.player else { return }
+        if isLooping && !scrubbing {
+            setTime(0)
+            player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
+            player.play()
+            isPlaying = true
+            return
+        }
         isPlaying = false
         setTime(duration)
     }
@@ -158,6 +167,10 @@ final class VideoPlayback: ObservableObject {
     func toggleMute() {
         isMuted.toggle()
         player?.isMuted = isMuted
+    }
+
+    func toggleLoop() {
+        isLooping.toggle()
     }
 
     func setVolume(_ value: Float) {
@@ -239,7 +252,8 @@ final class VideoPlayback: ObservableObject {
         if model.current.map({ $0.kind == .image }) ?? true { model.mediaKeyHandler = nil }
     }
 
-    /// Espaço reproduz ou pausa, ⇧← e ⇧→ voltam ou avançam 5 s e M liga ou desliga o som.
+    /// Espaço reproduz ou pausa, ⇧← e ⇧→ voltam ou avançam 5 s, M liga ou desliga o som
+    /// e R liga ou desliga a repetição.
     /// ← e → sem modificadores continuam navegando entre os arquivos da pasta.
     func handleKey(_ event: NSEvent, for url: URL) -> Bool {
         guard url == self.url, player != nil, !failed else { return false }
@@ -256,6 +270,9 @@ final class VideoPlayback: ObservableObject {
             return true
         case (_, []) where event.charactersIgnoringModifiers?.lowercased() == "m":
             if !event.isARepeat { toggleMute() }
+            return true
+        case (_, []) where event.charactersIgnoringModifiers?.lowercased() == "r":
+            if !event.isARepeat { toggleLoop() }
             return true
         default:
             return false
