@@ -89,7 +89,7 @@ Abra o menu **Janela** e escolha **Colocar duas janelas lado a lado** para organ
 | Reproduzir ou pausar | Espaço ou clique no vídeo |
 | Voltar ou avançar 5 segundos | ⇧← ou ⇧→ |
 | Ativar ou desativar o som | M |
-| Repetir o vídeo ao terminar | R ou botão de repetir |
+| Repetir o vídeo ao terminar | R ou menu ⋯ da barra do vídeo › Repetir |
 
 ### PDFs
 

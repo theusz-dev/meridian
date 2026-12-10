@@ -11,7 +11,7 @@ struct VideoControls: View {
     }
 }
 
-/// Barra em vidro: reproduzir/pausar, tempo, linha do tempo arrastável, duração, repetir e mudo.
+/// Barra em vidro: reproduzir/pausar, tempo, linha do tempo arrastável, duração, opções e mudo.
 private struct VideoControlBar: View {
     @ObservedObject var playback: VideoPlayback
     let url: URL
@@ -24,11 +24,7 @@ private struct VideoControlBar: View {
                                  action: playback.togglePlay)
                     .disabled(playback.failed)
                 VideoTimeline(playback: playback, clock: playback.clock)
-                VideoRoundButton(symbol: "repeat",
-                                 label: playback.isLooping ? "Desativar repetição (R)" : "Repetir (R)",
-                                 active: playback.isLooping,
-                                 action: playback.toggleLoop)
-                    .accessibilityAddTraits(playback.isLooping ? .isSelected : [])
+                VideoOptionsMenu(playback: playback)
                 VideoRoundButton(symbol: playback.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
                                  label: playback.isMuted ? "Ativar som (M)" : "Silenciar (M)",
                                  active: playback.isMuted,
@@ -44,6 +40,42 @@ private struct VideoControlBar: View {
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Controles do vídeo")
         }
+    }
+}
+
+/// Menu com as opções de reprodução, para que novas opções não aumentem a barra.
+/// Um ponto na cor de destaque aparece enquanto alguma opção estiver ativa.
+private struct VideoOptionsMenu: View {
+    @ObservedObject var playback: VideoPlayback
+
+    var body: some View {
+        Menu {
+            Toggle(isOn: Binding(get: { playback.isLooping }, set: { _ in playback.toggleLoop() })) {
+                Label("Repetir (R)", systemImage: "repeat")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 13, weight: .regular))
+                .frame(width: 32, height: 32)
+                .contentShape(Circle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .frame(width: 32, height: 32)
+        // O macOS desenha o rótulo do menu sempre na cor padrão; o ponto fica fora dele.
+        .overlay(alignment: .topTrailing) {
+            if playback.isLooping {
+                Circle()
+                    .fill(MeridianTheme.accent)
+                    .frame(width: 6, height: 6)
+                    .offset(x: -5, y: 6)
+                    .allowsHitTesting(false)
+            }
+        }
+        .help(playback.isLooping ? "Opções do vídeo (repetição ativada)" : "Opções do vídeo")
+        .accessibilityLabel("Opções do vídeo")
+        .accessibilityValue(playback.isLooping ? "Repetição ativada" : "")
     }
 }
 
