@@ -33,8 +33,13 @@ struct ImagePreview: Sendable {
     /// Tamanho original do conteúdo (pixels da foto, resolução do vídeo, tamanho da página em pontos).
     let pixels: CGSize
     let format: String
-    /// Texto curto exibido sobre a miniatura, como a duração do vídeo ou o número de páginas.
+    /// Texto curto exibido sobre a miniatura, como a duração do vídeo ou o número de páginas. `nil` para imagens.
     var caption: String? = nil
+    /// Quadros de uma imagem animada (GIF, PNG animado, WebP animado, HEICS); 1 para as demais.
+    /// `image` continua sendo o quadro principal, usado no recorte, em "Salvar cópia" e nas miniaturas.
+    var frameCount = 1
+
+    var isAnimated: Bool { frameCount > 1 }
 }
 
 enum CopyFormat: String, CaseIterable {
@@ -109,7 +114,9 @@ enum ImageLibrary {
         MediaEntry(url: url.standardizedFileURL, kind: kind, modified: values.contentModificationDate, bytes: values.fileSize)
     }
 
-    static func preview(_ entry: MediaEntry, maxPixel: Int, preferEmbedded: Bool = false) -> ImagePreview? {
+    /// `detectAnimation` conta os quadros de imagens animadas; as miniaturas dispensam, pois são sempre estáticas.
+    static func preview(_ entry: MediaEntry, maxPixel: Int, preferEmbedded: Bool = false,
+                        detectAnimation: Bool = true) -> ImagePreview? {
         guard let source = CGImageSourceCreateWithURL(entry.url as CFURL, sourceOptions) else { return nil }
         let index = CGImageSourceGetPrimaryImageIndex(source)
         guard let properties = properties(source, at: index),
@@ -128,7 +135,8 @@ enum ImageLibrary {
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary) else { return nil }
         let type = CGImageSourceGetType(source).flatMap { UTType($0 as String) }
         let format = type?.preferredFilenameExtension ?? entry.url.pathExtension
-        return ImagePreview(image: image, pixels: pixels, format: format.uppercased())
+        let frames = detectAnimation ? AnimatedImage.frameCount(source, frameProperties: properties) : 1
+        return ImagePreview(image: image, pixels: pixels, format: format.uppercased(), frameCount: frames)
     }
 
     static func writeCopy(source url: URL, destination: URL, turns: Int, rect: CGRect, ratio: CropRatio, format: CopyFormat) throws {
@@ -379,7 +387,9 @@ final class ImageCache: @unchecked Sendable {
             return thumbnail
         }
         switch request.entry.kind {
-        case .image: return ImageLibrary.preview(request.entry, maxPixel: maxPixel, preferEmbedded: request.kind == .thumbnail)
+        case .image:
+            let thumbnail = request.kind == .thumbnail
+            return ImageLibrary.preview(request.entry, maxPixel: maxPixel, preferEmbedded: thumbnail, detectAnimation: !thumbnail)
         case .video: return VideoMedia.preview(request.entry, maxPixel: maxPixel)
         case .pdf: return PDFMedia.preview(request.entry, maxPixel: maxPixel)
         }
@@ -399,6 +409,7 @@ final class ImageCache: @unchecked Sendable {
         context.interpolationQuality = .medium
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         guard let thumbnail = context.makeImage() else { return nil }
-        return ImagePreview(image: thumbnail, pixels: preview.pixels, format: preview.format, caption: preview.caption)
+        return ImagePreview(image: thumbnail, pixels: preview.pixels, format: preview.format, caption: preview.caption,
+                            frameCount: preview.frameCount)
     }
 }

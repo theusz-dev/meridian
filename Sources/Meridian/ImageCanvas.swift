@@ -75,6 +75,12 @@ final class RasterView: NSView {
     private var lastCameraReport: CameraReport?
     private var isCurrent = true
     private let photoTransitionKey = "transition"
+    private var reduceMotion = false
+    private var animationPlayer: AnimatedImagePlayer?
+    /// Verdadeiro quando `photoLayer` mostra um quadro da animação em vez de `preview.image`.
+    private var showsAnimationFrame = false
+    /// Tamanho máximo dos quadros animados decodificados, para GIFs grandes não pesarem na memória.
+    private static let animationFrameLimit = 2048
 
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
@@ -112,6 +118,10 @@ final class RasterView: NSView {
             cropLayer.isHidden = true
             viewportLayer.addSublayer(cropLayer)
         }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(accessibilityDisplayOptionsChanged),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil
+        )
     }
 
     required init?(coder: NSCoder) { nil }
@@ -157,10 +167,13 @@ final class RasterView: NSView {
             self.entry = entry
             cameraScale = nil
             offset = .zero
+            // A nova imagem entra junto com a transição em `refreshDisplay`.
+            stopAnimation(restoringStill: false)
         }
         if changedPhoto || self.isCurrent != isCurrent { lastCameraReport = nil }
         if (changedPhoto || !isCurrent) && cropDrag != nil { endDrag() }
         self.isCurrent = isCurrent
+        self.reduceMotion = reduceMotion
         self.insets = insets
         self.preview = preview
         if isCurrent || changedPhoto {
@@ -195,6 +208,7 @@ final class RasterView: NSView {
             viewportLayer.removeAnimation(forKey: photoTransitionKey)
         }
         refreshDisplay(changedRaster: changedRaster, animatePhotoChange: animatePhotoChange)
+        updateAnimation()
     }
 
     override func setFrameSize(_ newSize: NSSize) {
@@ -406,7 +420,8 @@ final class RasterView: NSView {
                 fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 viewportLayer.add(fade, forKey: photoTransitionKey)
             }
-            if changedRaster { photoLayer.contents = preview.image }
+            // Enquanto a animação roda, os quadros dela ocupam a camada; um preview mais nítido só vale para o quadro parado.
+            if changedRaster && !showsAnimationFrame { photoLayer.contents = preview.image }
             if geometry != layerGeometry {
                 updateLayers(geometry: geometry)
                 layerGeometry = geometry
@@ -415,6 +430,86 @@ final class RasterView: NSView {
         }
 
         if reportCamera { scheduleCameraReport() }
+    }
+
+    // MARK: Imagens animadas
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if let window {
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        }
+        if let newWindow {
+            NotificationCenter.default.addObserver(self, selector: #selector(windowOcclusionChanged),
+                                                   name: NSWindow.didChangeOcclusionStateNotification, object: newWindow)
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateAnimation()
+    }
+
+    @objc private func windowOcclusionChanged(_ notification: Notification) {
+        updateAnimation()
+    }
+
+    @objc private func accessibilityDisplayOptionsChanged(_ notification: Notification) {
+        updateAnimation()
+    }
+
+    /// Toca a animação só para o arquivo atual, fora do recorte, com a janela visível e sem "Reduzir movimento".
+    /// Fora da janela ou em outro arquivo, o reprodutor é descartado; no recorte ou com a janela encoberta, só pausa.
+    private func updateAnimation() {
+        let motionReduced = reduceMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        guard let entry, let preview, preview.isAnimated, isCurrent, !motionReduced, let window else {
+            stopAnimation()
+            return
+        }
+        let player: AnimatedImagePlayer
+        if let current = animationPlayer, current.url == entry {
+            player = current
+        } else {
+            stopAnimation()
+            let limit = min(Self.animationFrameLimit, Int(max(preview.pixels.width, preview.pixels.height)))
+            player = AnimatedImagePlayer(url: entry, maxPixel: limit)
+            player.onFrame = { [weak self] frame in self?.showAnimationFrame(frame) }
+            animationPlayer = player
+        }
+        if crop == nil && window.occlusionState.contains(.visible) {
+            player.play()
+        } else {
+            // No recorte, o quadro principal fica parado: é ele que o recorte e "Salvar cópia" usam.
+            player.pause()
+            showStillImage()
+        }
+    }
+
+    private func stopAnimation(restoringStill: Bool = true) {
+        animationPlayer?.stop()
+        animationPlayer = nil
+        if restoringStill {
+            showStillImage()
+        } else {
+            showsAnimationFrame = false
+        }
+    }
+
+    private func showAnimationFrame(_ frame: CGImage) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        photoLayer.contents = frame
+        CATransaction.commit()
+        showsAnimationFrame = true
+    }
+
+    private func showStillImage() {
+        guard showsAnimationFrame else { return }
+        showsAnimationFrame = false
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        photoLayer.contents = preview?.image
+        CATransaction.commit()
     }
 
     private var cameraReport: CameraReport? {
