@@ -263,23 +263,82 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
         guard !changingDefaultViewer else { return }
         let bundle = Bundle.main
         let documentTypes = bundle.object(forInfoDictionaryKey: "CFBundleDocumentTypes") as? [[String: Any]] ?? []
-        let imageTypes = documentTypes.flatMap { $0["LSItemContentTypes"] as? [String] ?? [] }
-            .compactMap { UTType($0) }
-            .filter { $0.conforms(to: .image) }
-        guard !imageTypes.isEmpty else {
+        let declared = documentTypes.flatMap { $0["LSItemContentTypes"] as? [String] ?? [] }.compactMap { UTType($0) }
+        let typesByKind = Dictionary(grouping: declared) { type -> MediaKind? in
+            if type.conforms(to: .image) { return .image }
+            if type.conforms(to: .movie) { return .video }
+            if type.conforms(to: .pdf) { return .pdf }
+            return nil
+        }
+        let kinds = MediaKind.allCases.filter { typesByKind[$0]?.isEmpty == false }
+        guard !kinds.isEmpty else {
             showDefaultViewerResult("Visualizador padrão indisponível nesta cópia",
                                     message: "Abra o aplicativo Meridian na pasta Aplicativos e tente novamente.",
                                     style: .warning)
             return
         }
 
+        let workspace = NSWorkspace.shared
+        let appURL = bundle.bundleURL.resolvingSymlinksInPath()
+        func isDefault(_ type: UTType) -> Bool {
+            workspace.urlForApplication(toOpen: type)?.resolvingSymlinksInPath() == appURL
+        }
+        let current = Set(kinds.filter { kind in typesByKind[kind]?.allSatisfy(isDefault) == true })
+
+        let alert = NSAlert()
+        alert.messageText = "Usar o Meridian como visualizador padrão"
+        alert.informativeText = "Escolha quais arquivos devem abrir no Meridian com um clique duplo no Finder."
+        alert.addButton(withTitle: "Definir")
+        alert.addButton(withTitle: "Cancelar")
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        var boxes: [(MediaKind, NSButton)] = []
+        for kind in kinds {
+            let box = NSButton(checkboxWithTitle: Self.defaultViewerTitle(kind), target: nil, action: nil)
+            // Sem nenhuma categoria definida, sugere fotos e vídeos; o PDF fica a critério de quem usa.
+            let suggested = current.isEmpty ? kind != .pdf : current.contains(kind)
+            box.state = suggested ? .on : .off
+            stack.addArrangedSubview(box)
+            boxes.append((kind, box))
+        }
+        let note = NSTextField(wrappingLabelWithString: "Para voltar a usar outro app, use Obter Informações › Abrir com › Alterar Tudo… no Finder.")
+        note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        note.textColor = .secondaryLabelColor
+        note.preferredMaxLayoutWidth = 280
+        stack.addArrangedSubview(note)
+        stack.frame = CGRect(origin: .zero, size: stack.fittingSize)
+        alert.accessoryView = stack
+
+        let apply = { [weak self] (response: NSApplication.ModalResponse) in
+            guard response == .alertFirstButtonReturn, let self else { return }
+            let chosen = boxes.filter { $0.1.state == .on }.map(\.0)
+            guard !chosen.isEmpty else { return }
+            self.applyDefaultViewer(for: chosen, types: typesByKind, appURL: appURL)
+        }
+        if let window = NSApp.keyWindow, window.attachedSheet == nil, window.sheetParent == nil {
+            alert.beginSheetModal(for: window, completionHandler: apply)
+        } else {
+            apply(alert.runModal())
+        }
+    }
+
+    private static func defaultViewerTitle(_ kind: MediaKind) -> String {
+        switch kind {
+        case .image: "Imagens (JPG, PNG, HEIC, RAW e outras)"
+        case .video: "Vídeos (MP4, MOV e M4V)"
+        case .pdf: "Documentos PDF"
+        }
+    }
+
+    private func applyDefaultViewer(for kinds: [MediaKind], types: [MediaKind?: [UTType]], appURL: URL) {
         changingDefaultViewer = true
         Task {
             defer { changingDefaultViewer = false }
             let workspace = NSWorkspace.shared
-            let appURL = bundle.bundleURL.resolvingSymlinksInPath()
             var pendingFormats: [String] = []
-            for type in imageTypes {
+            for type in kinds.flatMap({ types[$0] ?? [] }) {
                 if workspace.urlForApplication(toOpen: type)?.resolvingSymlinksInPath() == appURL { continue }
                 do {
                     try await workspace.setDefaultApplication(at: appURL, toOpen: type)
@@ -288,9 +347,10 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
                 }
             }
 
+            let names = ListFormatter.localizedString(byJoining: kinds.map { $0.categoryTitle.lowercased() })
             if pendingFormats.isEmpty {
                 showDefaultViewerResult("Meridian é o visualizador padrão",
-                                        message: "As imagens dos formatos compatíveis abrem no Meridian com um clique duplo no Finder.",
+                                        message: "Os arquivos desta escolha (\(names)) abrem no Meridian com um clique duplo no Finder.",
                                         style: .informational)
             } else {
                 let formats = pendingFormats.joined(separator: ", ")
