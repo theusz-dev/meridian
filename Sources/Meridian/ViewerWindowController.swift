@@ -7,6 +7,9 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate {
     let model = ViewerModel()
     var onClose: ((NSWindow) -> Void)?
     private var titleSubscription: AnyCancellable?
+    private var layoutObservation: NSKeyValueObservation?
+    /// Todas as janelas do Meridian podem virar abas umas das outras.
+    static let tabbingIdentifier = "Meridian.viewer"
 
     init() {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1136, height: 733),
@@ -18,6 +21,7 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.backgroundColor = MeridianTheme.backdropColor
         window.appearance = NSAppearance(named: .darkAqua)
+        window.tabbingIdentifier = Self.tabbingIdentifier
         let content = NSHostingView(rootView: ViewerView(model: model).frame(minWidth: 360, minHeight: 280))
         content.safeAreaRegions = []
         content.sizingOptions = [.minSize]
@@ -35,6 +39,16 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate {
                 window?.title = "Meridian"
             }
         }
+        // A barra de abas aparece sob a barra de título transparente e cobriria o topo do arquivo e os controles.
+        layoutObservation = window.observe(\.contentLayoutRect, options: [.initial, .new]) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.updateTopInset() }
+        }
+    }
+
+    func updateTopInset() {
+        guard let window, let content = window.contentView else { return }
+        let showsTabs = window.tabGroup?.isTabBarVisible == true
+        model.setWindowTopInset(showsTabs ? max(0, content.bounds.height - window.contentLayoutRect.maxY) : 0)
     }
 
     required init?(coder: NSCoder) {

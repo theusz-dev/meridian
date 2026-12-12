@@ -14,31 +14,52 @@ struct ViewerView: View {
     @State private var showingInfo = false
     @State private var hoveringChrome = false
     @State private var ambient: CGImage?
+    /// O campo de página do PDF está aberto: os controles ficam à vista até ele fechar.
+    @State private var enteringPage = false
+    /// O PDF atual terminou de abrir. Só serve para redesenhar os controles que dependem dele (girar, imprimir),
+    /// já que o estado do PDF fica num objeto à parte.
+    @State private var pdfReady = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let edge: CGFloat = 14
     private let panelWidth: CGFloat = 252
     private let cropIslandSpace: CGFloat = 76
 
-    private var chromeVisible: Bool { activity.visible || model.current == nil }
+    /// No modo leitura os controles ficam fora da tela, mesmo com o ponteiro em movimento.
+    private var chromeVisible: Bool { !model.isReading && (activity.visible || model.current == nil) }
+
+    /// No modo leitura, a barra de páginas só aparece com o campo de página aberto (⌥⌘G).
+    private var pageBarVisible: Bool { chromeVisible || (model.isReading && enteringPage) }
+
+    // Leem `pdfReady` para o SwiftUI redesenhar estes controles quando o PDF termina de abrir.
+    private var canRotate: Bool { _ = pdfReady; return model.canRotate }
+    private var rotatesPDFPages: Bool { _ = pdfReady; return model.canRotatePDFPages }
+    private var canPrint: Bool { _ = pdfReady; return model.canPrint }
+    private var canSaveCopy: Bool { _ = pdfReady; return model.canSaveCopy }
 
     private var chromePinned: Bool {
-        hoveringChrome || showingInfo || model.cropMode || model.isSidebarShown || model.saving || model.current == nil
+        if model.isReading { return enteringPage }
+        return hoveringChrome || showingInfo || enteringPage || model.cropMode || model.isSidebarShown || model.saving
+            || model.current == nil
     }
 
     var body: some View {
         GeometryReader { proxy in
+            let dockInset = dockInset(width: proxy.size.width)
             ZStack {
                 ambientBackdrop
-                workspace
-                chrome(size: proxy.size)
-                    .opacity(chromeVisible ? 1 : 0)
-                    .allowsHitTesting(chromeVisible)
-                    .accessibilityHidden(!chromeVisible)
+                workspace(dockInset: dockInset)
+                chrome(size: proxy.size, dockInset: dockInset)
+                // A busca fica à vista enquanto estiver aberta, mesmo quando os outros controles somem.
+                PDFSearchBar(search: model.pdfSearch)
+                    .padding(.top, 46)
+                    .padding(.leading, dockInset)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
             .clipped()
         }
+        .padding(.top, model.windowTopInset)
         .background(backdrop)
         .background(PointerActivity(onMove: { activity.poke() }, onExit: { activity.leave() }))
         .preferredColorScheme(.dark)
@@ -47,7 +68,15 @@ struct ViewerView: View {
         .onAppear { model.setSidebarOverlay(true) }
         .onChange(of: chromePinned, initial: true) { _, pinned in activity.setPinned(pinned) }
         .onChange(of: model.isPhotoOnly) { _, photoOnly in if photoOnly { activity.hideSoon() } }
+        .onChange(of: model.isReading) { _, reading in
+            if reading {
+                showingInfo = false
+                activity.hideCursor()
+            }
+        }
         .onChange(of: model.current?.url) { _, _ in showingInfo = false }
+        .onReceive(model.pdf.$isEnteringPage) { enteringPage = $0 }
+        .onReceive(model.pdf.$state) { pdfReady = $0.pageCount > 0 }
         .task(id: model.current?.url) {
             // A página branca de um PDF deixaria o fundo claro demais; ele fica só com a cor do tema.
             guard let entry = model.current, entry.kind != .pdf else { ambient = nil; return }
@@ -93,11 +122,17 @@ struct ViewerView: View {
             .accessibilityHidden(true)
     }
 
-    private var workspace: some View {
+    /// Espaço que a barra lateral ocupa ao lado de um PDF; zero quando ela flutua sobre o arquivo.
+    private func dockInset(width: CGFloat) -> CGFloat {
+        model.docksSidebar(width: width) ? min(panelWidth, width - 2 * edge) + edge : 0
+    }
+
+    private func workspace(dockInset: CGFloat) -> some View {
         let insets = NSEdgeInsets(top: 0, left: 0, bottom: model.cropMode ? cropIslandSpace : 0, right: 0)
         return ZStack {
             if let presented = model.presented {
                 stage(for: presented, insets: insets)
+                    .padding(.leading, presented.entry.kind == .pdf ? dockInset : 0)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityLabel(presented.entry.name)
             } else {
@@ -132,34 +167,40 @@ struct ViewerView: View {
 
     // MARK: Controles flutuantes
 
-    private func chrome(size: CGSize) -> some View {
-        let showsStrip = model.current != nil && model.visibleEntries.count > 1 && !model.cropMode
+    /// Controles sobre o arquivo. A barra lateral e os avisos têm visibilidade própria: continuam no modo leitura.
+    private func chrome(size: CGSize, dockInset: CGFloat) -> some View {
+        let showsStrip = model.current != nil && model.visibleEntries.count > 1 && !model.cropMode && !model.isReading
         let stripSpace: CGFloat = showsStrip ? FilmStrip.height + edge + 10 : edge
         return ZStack {
-            WindowDragSurface(showsButtons: chromeVisible)
-                .frame(height: 44)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-
-            if model.current != nil {
-                titlePill
-                    .frame(maxWidth: max(size.width - 220, 120))
-                    .padding(.top, 9)
+            ZStack {
+                WindowDragSurface(showsButtons: chromeVisible)
+                    .frame(height: 44)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            }
 
-            if model.current != nil && !model.cropMode {
-                toolColumn
-                    .padding(.trailing, edge)
-                    .padding(.vertical, 54)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                if model.current != nil {
+                    titlePill
+                        .frame(maxWidth: max(size.width - 220, 120))
+                        .padding(.top, 9)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                }
+
+                if model.current != nil && !model.cropMode {
+                    toolColumn
+                        .padding(.trailing, edge)
+                        .padding(.vertical, 54)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                }
             }
+            .revealed(chromeVisible)
 
             if model.isSidebarShown {
-                Color.black.opacity(0.001)
-                    .contentShape(Rectangle())
-                    .onTapGesture(perform: model.closeSidebarOverlay)
-                    .accessibilityHidden(true)
-                FolderSidebar(model: model)
+                if dockInset == 0 {
+                    Color.black.opacity(0.001)
+                        .contentShape(Rectangle())
+                        .onTapGesture(perform: model.closeSidebarOverlay)
+                        .accessibilityHidden(true)
+                }
+                SidebarPanel(model: model, navigation: model.pdf)
                     .frame(width: min(panelWidth, size.width - 2 * edge))
                     .glass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                     .padding(.leading, edge)
@@ -173,27 +214,32 @@ struct ViewerView: View {
                 cropIsland(width: size.width - 2 * edge)
                     .padding(.bottom, edge)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .revealed(chromeVisible)
             } else if showsStrip {
                 FilmStrip(model: model, maxWidth: size.width - 2 * edge - 120)
                     .padding(.bottom, edge)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .revealed(chromeVisible)
             }
 
             if model.current != nil && !model.cropMode {
                 MediaControls(model: model)
                     .padding(.bottom, stripSpace)
+                    .padding(.leading, dockInset)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .onHover { hoveringChrome = $0 }
+                    .revealed(pageBarVisible)
             }
 
             if let notice = model.notice {
-                Label(notice, systemImage: "checkmark.circle")
+                Label(notice, systemImage: model.noticeSymbol)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(accent)
                     .padding(.horizontal, 13)
                     .padding(.vertical, 8)
                     .glass(in: Capsule())
                     .padding(.bottom, stripSpace)
+                    .padding(.leading, dockInset)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .allowsHitTesting(false)
             }
@@ -241,7 +287,7 @@ struct ViewerView: View {
     private func toolColumnContent(compact: Bool) -> some View {
         VStack(spacing: 2) {
             if model.folder != nil {
-                ToolIcon("square.grid.2x2", label: model.isSidebarShown ? "Ocultar lista (⌥⌘S)" : "Mostrar lista (⌥⌘S)",
+                ToolIcon("square.grid.2x2", label: model.isSidebarShown ? "Ocultar barra lateral (⌥⌘S)" : "Mostrar barra lateral (⌥⌘S)",
                          active: model.isSidebarShown, action: model.toggleSidebar)
                 columnSeparator
             }
@@ -258,10 +304,14 @@ struct ViewerView: View {
             }
             ToolIcon("arrow.up.left.and.arrow.down.right", label: "Ajustar janela ao arquivo (⌥⌘0)", action: model.fitWindowToImage)
                 .disabled(!model.canFitWindow)
+            ToolIcon("eyeglasses", label: "Modo leitura: só o arquivo na tela (⌥⌘R)", action: model.toggleReading)
+                .disabled(!model.canRead)
             columnSeparator
             if !compact {
-                ToolIcon("rotate.left", label: "Girar à esquerda (⌘L)") { model.rotate(-1) }
-                    .disabled(!model.canRotate)
+                ToolIcon("rotate.left", label: rotatesPDFPages ? "Girar página à esquerda (⌘L)" : "Girar à esquerda (⌘L)") {
+                    model.rotate(-1)
+                }
+                    .disabled(!canRotate)
             }
             ToolIcon("crop", label: "Recortar (⌘K)", action: model.startCrop)
                 .disabled(!model.canCrop)
@@ -290,6 +340,7 @@ struct ViewerView: View {
             Button("Abrir arquivos…", action: model.chooseImage)
             if let current = model.current {
                 Button("Abrir em nova janela") { model.openInNewWindow(current.url) }
+                Button("Abrir em nova aba") { model.openInNewTab(current.url) }
             }
             Button("Atualizar pasta", action: model.refresh)
                 .disabled(model.folder == nil)
@@ -297,13 +348,17 @@ struct ViewerView: View {
             Button("Ajustar janela ao arquivo", action: model.fitWindowToImage)
                 .disabled(!model.canFitWindow)
             if compact {
-                Button("Girar à esquerda") { model.rotate(-1) }
-                    .disabled(!model.canRotate)
+                Button(rotatesPDFPages ? "Girar página à esquerda" : "Girar à esquerda") { model.rotate(-1) }
+                    .disabled(!canRotate)
             }
-            Button("Girar à direita") { model.rotate(1) }
-                .disabled(!model.canRotate)
-            Button("Salvar cópia…", action: model.saveCopy)
-                .disabled(!model.canSaveCopy)
+            Button(rotatesPDFPages ? "Girar página à direita" : "Girar à direita") { model.rotate(1) }
+                .disabled(!canRotate)
+            Button(model.current?.kind == .pdf ? "Exportar página como imagem…" : "Salvar cópia…", action: model.saveCopy)
+                .disabled(!canSaveCopy)
+            if model.current?.kind == .pdf {
+                Button("Imprimir…", action: model.pdf.printDocument)
+                    .disabled(!canPrint)
+            }
             Button("Mostrar no Finder", action: model.reveal)
                 .disabled(model.folder == nil)
         } label: {
@@ -331,13 +386,14 @@ struct ViewerView: View {
                 switch current.kind {
                 case .image:
                     LabeledContent("Dimensões", value: "\(Int(model.orientedSize.width)) × \(Int(model.orientedSize.height)) px")
+                    LabeledContent("Formato", value: preview.format)
                 case .video:
                     LabeledContent("Resolução", value: "\(Int(preview.pixels.width)) × \(Int(preview.pixels.height))")
                     if let caption = preview.caption { LabeledContent("Duração", value: caption) }
+                    LabeledContent("Formato", value: preview.format)
                 case .pdf:
-                    if let caption = preview.caption { LabeledContent("Páginas", value: caption) }
+                    PDFInfoRows(navigation: model.pdf, preview: preview)
                 }
-                LabeledContent("Formato", value: preview.format)
                 if let bytes = current.bytes {
                     LabeledContent("Tamanho", value: ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))
                 }
@@ -525,6 +581,11 @@ final class ChromeActivity: ObservableObject {
         schedule(in: 0.25)
     }
 
+    /// Esconde o ponteiro parado sobre a janela; ele volta ao se mexer.
+    func hideCursor() {
+        if pointerInside { NSCursor.setHiddenUntilMouseMoves(true) }
+    }
+
     func setPinned(_ pinned: Bool) {
         self.pinned = pinned
         if pinned {
@@ -604,6 +665,15 @@ private struct PointerActivity: NSViewRepresentable {
     }
 }
 
+extension View {
+    /// Mostra ou esconde um grupo de controles, sem tirá-lo do layout.
+    fileprivate func revealed(_ visible: Bool) -> some View {
+        opacity(visible ? 1 : 0)
+            .allowsHitTesting(visible)
+            .accessibilityHidden(!visible)
+    }
+}
+
 // MARK: - Vidro
 
 extension View {
@@ -651,6 +721,7 @@ private struct FilmStrip: View {
                         }
                         .contextMenu {
                             Button("Abrir em nova janela") { model.openInNewWindow(entry.url) }
+                            Button("Abrir em nova aba") { model.openInNewTab(entry.url) }
                         }
                         .id(entry.url)
                     }
@@ -803,6 +874,59 @@ private struct PendingPhotoIndicator: View {
     }
 }
 
+/// Barra lateral: com um PDF aberto, abas para a pasta, as páginas e o sumário; nos outros arquivos, só a pasta.
+private struct SidebarPanel: View {
+    @ObservedObject var model: ViewerModel
+    @ObservedObject var navigation: PDFNavigation
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let contents = model.pdfContents {
+                SidebarTabBar(model: model, hasOutline: !contents.outline.isEmpty)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 9)
+                    .padding(.bottom, model.sidebarTab == .files ? 0 : 4)
+            }
+            switch (model.sidebarTab, model.pdfContents) {
+            case let (.pages, contents?):
+                PDFPageList(navigation: navigation, contents: contents)
+                    .id(contents.id)
+            case let (.outline, contents?):
+                PDFOutlineList(navigation: navigation, contents: contents)
+                    .id(contents.id)
+            default:
+                FolderSidebar(model: model)
+            }
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+}
+
+/// "Pasta · Páginas · Sumário". O Sumário só aparece nos PDFs que têm um.
+private struct SidebarTabBar: View {
+    @ObservedObject var model: ViewerModel
+    let hasOutline: Bool
+
+    var body: some View {
+        HStack(spacing: 2) {
+            option(.files, shortcut: "⌥⌘S")
+            option(.pages, shortcut: "⌥⌘2")
+            if hasOutline { option(.outline, shortcut: "⌥⌘3") }
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Conteúdo da barra lateral")
+    }
+
+    private func option(_ tab: SidebarTab, shortcut: String) -> some View {
+        let active = model.sidebarTab == tab
+        return Button(tab.title) { model.chooseSidebarTab(tab) }
+            .buttonStyle(QuietButton(active: active, inset: 9))
+            .help(tab == .files ? tab.title : "\(tab.title) (\(shortcut))")
+            .accessibilityAddTraits(active ? .isSelected : [])
+    }
+}
+
 private struct FolderSidebar: View {
     @ObservedObject var model: ViewerModel
     @FocusState private var searchFocused: Bool
@@ -873,6 +997,7 @@ private struct FolderSidebar: View {
                             }
                             .contextMenu {
                                 Button("Abrir em nova janela") { model.openInNewWindow(entry.url) }
+                                Button("Abrir em nova aba") { model.openInNewTab(entry.url) }
                             }
                             .id(entry.url)
                         }
@@ -1047,7 +1172,7 @@ private struct QuietButton: ButtonStyle {
     }
 }
 
-private struct AccentButton: ButtonStyle {
+struct AccentButton: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {

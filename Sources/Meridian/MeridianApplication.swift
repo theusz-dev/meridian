@@ -88,6 +88,9 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
                 viewer = empty
             } else {
                 viewer = makeViewer(relativeTo: reference)
+                if policy == .newTab, let tab = viewer.window, let host = reference?.window {
+                    host.addTabbedWindow(tab, ordered: .above)
+                }
             }
             viewer.model.open(url)
             viewer.window?.makeKeyAndOrderFront(nil)
@@ -98,7 +101,7 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
     private var tilingPair: (primary: NSWindow, other: NSWindow, area: CGRect)? {
         guard let primary = activeViewer?.window, let screen = primary.screen, canTile(primary),
               let other = NSApp.orderedWindows.first(where: {
-                  $0 !== primary && viewer(for: $0) != nil && canTile($0)
+                  $0 !== primary && viewer(for: $0) != nil && canTile($0) && primary.tabbedWindows?.contains($0) != true
               }) else { return nil }
         let area = screen.visibleFrame
         guard (area.width - 8) / 2 >= max(primary.minSize.width, other.minSize.width),
@@ -107,7 +110,10 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
     }
 
     private func canTile(_ window: NSWindow) -> Bool {
-        window.isVisible && !window.isMiniaturized && !window.styleMask.contains(.fullScreen) && window.attachedSheet == nil
+        // Uma aba escondida atrás de outra também conta como visível; só a aba à frente representa a janela.
+        let frontTab = window.tabbedWindows == nil || window.tabGroup?.selectedWindow === window
+        return window.isVisible && frontTab && !window.isMiniaturized && !window.styleMask.contains(.fullScreen)
+            && window.attachedSheet == nil
     }
 
     private func handleKey(_ event: NSEvent) -> NSEvent? {
@@ -123,12 +129,23 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
                 model.stopCrop()
                 return nil
             }
-            if model.isPhotoOnly {
-                model.changeCamera(.fit)
+            // Ao lado de um PDF, a barra lateral faz parte da leitura: só ⌥⌘S ou o botão a fecham.
+            if model.usesSidebarOverlay && model.isSidebarShown
+                && !model.docksSidebar(width: window.contentView?.bounds.width ?? 0) {
+                model.closeSidebarOverlay()
                 return nil
             }
-            if model.usesSidebarOverlay && model.isSidebarShown {
-                model.closeSidebarOverlay()
+            // Com o campo de página aberto, o Esc fica para ele; a busca de um PDF ainda trancado nem aparece.
+            if model.pdfSearch.isActive && model.pdfSearch.hasDocument && !model.pdf.isEnteringPage {
+                model.pdfSearch.close()
+                return nil
+            }
+            if model.isReading && !model.pdf.isEnteringPage {
+                model.setReading(false)
+                return nil
+            }
+            if model.isPhotoOnly {
+                model.changeCamera(.fit)
                 return nil
             }
         }
@@ -169,6 +186,7 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
 
         let file = section("Arquivo", in: menu)
         item("Nova janela", #selector(newWindow), "n", in: file)
+        item("Nova aba", #selector(newTab), "t", in: file)
         item("Abrir arquivos…", #selector(openImage), "o", in: file)
         item("Abrir pasta…", #selector(openFolder), "o", modifiers: [.command, .shift], in: file)
         let recent = NSMenu(title: "Abrir recentes")
@@ -178,7 +196,9 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
         file.setSubmenu(recent, for: recentItem)
         file.addItem(.separator())
         item("Abrir arquivo atual em nova janela", #selector(duplicateImage), "n", modifiers: [.command, .shift], in: file)
+        item("Abrir arquivo atual em nova aba", #selector(duplicateInTab), in: file)
         item("Salvar cópia…", #selector(saveCopy), "s", modifiers: [.command, .shift], in: file)
+        item("Imprimir…", #selector(printDocument), "p", in: file)
         item("Mostrar no Finder", #selector(reveal), "r", modifiers: [.command, .shift], in: file)
         item("Atualizar pasta", #selector(refresh), "r", in: file)
         file.addItem(.separator())
@@ -190,22 +210,47 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
         edit.addItem(withTitle: "Colar", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Selecionar tudo", action: #selector(NSResponder.selectAll(_:)), keyEquivalent: "a")
         edit.addItem(.separator())
-        item("Filtrar arquivos", #selector(search), "f", in: edit)
+        item("Buscar…", #selector(search), "f", in: edit)
+        item("Buscar seguinte", #selector(findNext), "g", in: edit)
+        item("Buscar anterior", #selector(findPrevious), "g", modifiers: [.command, .shift], in: edit)
+        item("Filtrar arquivos", #selector(filterFiles), "f", modifiers: [.command, .option], in: edit)
         item("Recortar imagem", #selector(toggleCrop), "k", in: edit)
         item("Girar à esquerda", #selector(rotateLeft), "l", in: edit)
+        item("Girar à esquerda", #selector(rotateAllLeft), "l", modifiers: [.command, .option], in: edit).isAlternate = true
         item("Girar à direita", #selector(rotateRight), "l", modifiers: [.command, .shift], in: edit)
+        item("Girar à direita", #selector(rotateAllRight), "l", modifiers: [.command, .shift, .option], in: edit).isAlternate = true
 
         let view = section("Visualizar", in: menu)
         item("Arquivo anterior", #selector(previous), in: view)
         item("Próximo arquivo", #selector(next), in: view)
+        item("Ir para página…", #selector(goToPage), "g", modifiers: [.command, .option], in: view)
+        item("Voltar", #selector(goBackInPDF), "[", in: view)
+        item("Avançar", #selector(goForwardInPDF), "]", in: view)
         view.addItem(.separator())
         item("Ajustar à janela", #selector(fit), "0", in: view)
+        item("Ajustar à largura", #selector(fitWidth), "2", in: view)
         item("Ajustar janela à foto", #selector(fitWindow), "0", modifiers: [.command, .option], in: view)
         item("Tamanho real", #selector(actual), "1", in: view)
         item("Aumentar zoom", #selector(zoomIn), "+", in: view)
         item("Diminuir zoom", #selector(zoomOut), "-", in: view)
         view.addItem(.separator())
-        item("Mostrar lista de arquivos", #selector(toggleSidebar), "s", modifiers: [.command, .option], in: view)
+        let layouts = submenu("Exibição do PDF", in: view)
+        for layout in PDFLayout.allCases {
+            item(layout.title, #selector(chooseLayout(_:)), in: layouts).representedObject = layout.rawValue
+        }
+        layouts.addItem(.separator())
+        item("Capa separada", #selector(toggleCoverAlone), in: layouts)
+        let themes = submenu("Tema de leitura", in: view)
+        for theme in PDFTheme.allCases {
+            item(theme.title, #selector(chooseTheme(_:)), in: themes).representedObject = theme.rawValue
+        }
+        view.addItem(.separator())
+        item("Mostrar barra lateral", #selector(toggleSidebar), "s", modifiers: [.command, .option], in: view)
+        item("Mostrar páginas", #selector(togglePages), "2", modifiers: [.command, .option], in: view)
+        item("Mostrar sumário", #selector(toggleOutline), "3", modifiers: [.command, .option], in: view)
+        view.addItem(.separator())
+        item("Modo leitura", #selector(toggleReading), "r", modifiers: [.command, .option], in: view)
+        item("Apresentar", #selector(togglePresentation), "p", modifiers: [.command, .option], in: view)
         view.addItem(withTitle: "Entrar em tela cheia", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
             .keyEquivalentModifierMask = [.command, .control]
 
@@ -215,6 +260,14 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
         item("Colocar duas janelas lado a lado", #selector(tileWindows), "t", modifiers: [.command, .option], in: window)
         NSApp.windowsMenu = window
         NSApp.mainMenu = menu
+    }
+
+    private func submenu(_ title: String, in menu: NSMenu) -> NSMenu {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        menu.addItem(item)
+        let submenu = NSMenu(title: title)
+        menu.setSubmenu(submenu, for: item)
+        return submenu
     }
 
     private func section(_ title: String, in menu: NSMenu) -> NSMenu {
@@ -237,23 +290,67 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         let model = activeViewer?.model
+        // A apresentação cobre a janela: os comandos agiriam sobre o documento escondido atrás dela.
+        if model?.pdf.isPresenting == true && item.action != #selector(togglePresentation) { return false }
         switch item.action {
+        case #selector(togglePresentation):
+            item.title = model?.pdf.isPresenting == true ? "Encerrar apresentação" : "Apresentar"
+            return model?.pdf.isPresenting == true || model?.canPresent == true
         case #selector(setDefaultViewer): return !changingDefaultViewer
         case #selector(previous): return model?.canGoBack == true
         case #selector(next): return model?.canGoForward == true
-        case #selector(rotateLeft), #selector(rotateRight): return model?.canRotate == true
-        case #selector(saveCopy): return model?.canSaveCopy == true
+        case #selector(rotateLeft), #selector(rotateRight), #selector(rotateAllLeft), #selector(rotateAllRight):
+            let pdf = model?.canRotatePDFPages == true
+            let left = item.action == #selector(rotateLeft) || item.action == #selector(rotateAllLeft)
+            let all = item.action == #selector(rotateAllLeft) || item.action == #selector(rotateAllRight)
+            let side = left ? "à esquerda" : "à direita"
+            item.title = !pdf ? "Girar \(side)" : all ? "Girar todas as páginas \(side)" : "Girar página \(side)"
+            return model?.canRotate == true
+        case #selector(saveCopy):
+            item.title = model?.current?.kind == .pdf ? "Exportar página como imagem…" : "Salvar cópia…"
+            return model?.canSaveCopy == true
         case #selector(toggleCrop):
             item.title = model?.cropMode == true ? "Cancelar recorte" : "Recortar imagem"
             return model?.canCrop == true
         case #selector(fit), #selector(actual), #selector(zoomIn), #selector(zoomOut): return model?.canZoom == true
         case #selector(fitWindow): return model?.canFitWindow == true
+        case #selector(fitWidth): return model?.canFitWidth == true
+        case #selector(goToPage): return model?.canGoToPage == true
+        case #selector(chooseLayout(_:)):
+            item.state = model?.canChangePDFLayout == true && model?.pdf.state.layout.rawValue == item.representedObject as? String ? .on : .off
+            return model?.canChangePDFLayout == true
+        case #selector(toggleCoverAlone):
+            item.state = model?.canChangePDFLayout == true && model?.pdf.state.coverAlone == true ? .on : .off
+            return model?.canChangePDFLayout == true && model?.pdf.state.layout == .twoUp
+        case #selector(chooseTheme(_:)):
+            item.state = PDFTheme.current.rawValue == item.representedObject as? String ? .on : .off
+            return true
+        case #selector(goBackInPDF):
+            let page = model?.current?.kind == .pdf ? model?.pdf.state.backPage : nil
+            item.title = page.map { "Voltar à página \($0)" } ?? "Voltar"
+            return page != nil
+        case #selector(goForwardInPDF):
+            let page = model?.current?.kind == .pdf ? model?.pdf.state.forwardPage : nil
+            item.title = page.map { "Avançar para a página \($0)" } ?? "Avançar"
+            return page != nil
+        case #selector(printDocument): return model?.canPrint == true
         case #selector(refresh), #selector(reveal): return model?.folder != nil
-        case #selector(search): return model?.folder != nil && model?.cropMode == false
+        case #selector(search): return model?.canFind == true
+        case #selector(findNext), #selector(findPrevious): return model?.canFindNext == true
+        case #selector(filterFiles): return model?.canFilterFiles == true
+        case #selector(toggleReading):
+            item.state = model?.isReading == true ? .on : .off
+            return model?.isReading == true || model?.canRead == true
         case #selector(toggleSidebar):
-            item.title = model?.isSidebarShown == true ? "Ocultar lista de arquivos" : "Mostrar lista de arquivos"
+            item.title = model?.isSidebarShown == true ? "Ocultar barra lateral" : "Mostrar barra lateral"
             return model?.folder != nil
-        case #selector(duplicateImage): return model?.current != nil
+        case #selector(togglePages):
+            item.title = model?.isSidebarShown == true && model?.sidebarTab == .pages ? "Ocultar páginas" : "Mostrar páginas"
+            return model?.canShowPages == true
+        case #selector(toggleOutline):
+            item.title = model?.isSidebarShown == true && model?.sidebarTab == .outline ? "Ocultar sumário" : "Mostrar sumário"
+            return model?.canShowOutline == true
+        case #selector(duplicateImage), #selector(duplicateInTab): return model?.current != nil
         case #selector(tileWindows): return tilingPair != nil
         default: return true
         }
@@ -378,6 +475,18 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
         makeViewer(relativeTo: activeViewer).window?.makeKeyAndOrderFront(nil)
     }
 
+    /// Aba vazia na janela ativa, pronta para abrir uma pasta ou receber um arquivo arrastado.
+    @objc private func newTab() {
+        let source = activeViewer
+        let viewer = makeViewer(relativeTo: source)
+        if let host = source?.window, let tab = viewer.window { host.addTabbedWindow(tab, ordered: .above) }
+        viewer.window?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func duplicateInTab() {
+        if let model = activeViewer?.model, let current = model.current { model.openInNewTab(current.url) }
+    }
+
     private func viewerForPicker() -> ViewerWindowController {
         if let activeViewer { return activeViewer }
         let viewer = makeViewer(relativeTo: nil)
@@ -393,7 +502,10 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
     @objc private func saveCopy() { activeViewer?.model.saveCopy() }
     @objc private func reveal() { activeViewer?.model.reveal() }
     @objc private func refresh() { activeViewer?.model.refresh() }
-    @objc private func search() { activeViewer?.model.showSearch() }
+    @objc private func search() { activeViewer?.model.find() }
+    @objc private func findNext() { activeViewer?.model.pdfSearch.next() }
+    @objc private func findPrevious() { activeViewer?.model.pdfSearch.previous() }
+    @objc private func filterFiles() { activeViewer?.model.showSearch() }
     @objc private func previous() { activeViewer?.model.move(-1) }
     @objc private func next() { activeViewer?.model.move(1) }
     @objc private func toggleCrop() {
@@ -403,12 +515,34 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
     }
     @objc private func rotateLeft() { activeViewer?.model.rotate(-1) }
     @objc private func rotateRight() { activeViewer?.model.rotate(1) }
+    @objc private func rotateAllLeft() { activeViewer?.model.rotateAll(-1) }
+    @objc private func rotateAllRight() { activeViewer?.model.rotateAll(1) }
     @objc private func fit() { activeViewer?.model.changeCamera(.fit) }
     @objc private func fitWindow() { activeViewer?.model.fitWindowToImage() }
+    @objc private func fitWidth() { activeViewer?.model.pdf.fit(.width) }
+    @objc private func goToPage() { activeViewer?.model.pdf.beginPageEntry() }
+    @objc private func goBackInPDF() { activeViewer?.model.pdf.goBack() }
+    @objc private func toggleReading() { activeViewer?.model.toggleReading() }
+    @objc private func togglePresentation() { activeViewer?.model.togglePresentation() }
+    @objc private func chooseLayout(_ sender: NSMenuItem) {
+        guard let layout = (sender.representedObject as? String).flatMap(PDFLayout.init(rawValue:)) else { return }
+        activeViewer?.model.pdf.setLayout(layout)
+    }
+    @objc private func toggleCoverAlone() {
+        guard let pdf = activeViewer?.model.pdf else { return }
+        pdf.setCoverAlone(!pdf.state.coverAlone)
+    }
+    @objc private func chooseTheme(_ sender: NSMenuItem) {
+        if let theme = (sender.representedObject as? String).flatMap(PDFTheme.init(rawValue:)) { PDFTheme.choose(theme) }
+    }
+    @objc private func goForwardInPDF() { activeViewer?.model.pdf.goForward() }
+    @objc private func printDocument() { activeViewer?.model.pdf.printDocument() }
     @objc private func actual() { activeViewer?.model.changeCamera(.actual) }
     @objc private func zoomIn() { activeViewer?.model.changeCamera(.closer) }
     @objc private func zoomOut() { activeViewer?.model.changeCamera(.farther) }
     @objc private func toggleSidebar() { activeViewer?.model.toggleSidebar() }
+    @objc private func togglePages() { activeViewer?.model.toggleSidebar(.pages) }
+    @objc private func toggleOutline() { activeViewer?.model.toggleSidebar(.outline) }
 
     @objc private func tileWindows() {
         guard let (primary, other, area) = tilingPair else { return }

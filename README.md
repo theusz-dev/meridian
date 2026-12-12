@@ -60,6 +60,8 @@ Abra uma pasta para navegar pelas fotos, vídeos e PDFs em ordem natural de nome
 
 Arraste um arquivo para uma janela do Meridian para abri-lo ali. Ao arrastar vários arquivos de uma vez, selecionar vários com ⌘O ou abrir uma seleção pelo Finder, cada arquivo abre em uma janela com navegação, zoom, rotação e recorte próprios. Uma janela vazia pode receber o primeiro arquivo. Para comparar fotos da mesma pasta, clique com o botão direito em uma miniatura e escolha **Abrir em nova janela**.
 
+Para manter vários arquivos na mesma janela, use abas: ⌘T abre uma aba vazia, e **Abrir em nova aba**, no clique com o botão direito numa miniatura ou em **Arquivo › Abrir arquivo atual em nova aba**, abre o arquivo numa aba ao lado. Cada aba tem a própria pasta, posição e barra lateral. Arraste uma aba para fora para separá-la, ou use **Janela › Combinar Todas as Janelas** para juntar as janelas abertas. Se o macOS estiver ajustado para preferir abas ao abrir documentos, os arquivos abertos pelo Finder também chegam em abas.
+
 Abra o menu **Janela** e escolha **Colocar duas janelas lado a lado** para organizar a janela ativa e outra janela visível na mesma tela. Também é possível mover e redimensionar cada janela livremente.
 
 ## Atalhos
@@ -67,19 +69,22 @@ Abra o menu **Janela** e escolha **Colocar duas janelas lado a lado** para organ
 | Ação | Atalho |
 | --- | --- |
 | Nova janela | ⌘N |
+| Nova aba | ⌘T |
+| Aba seguinte ou anterior | ⌃Tab ou ⌃⇧Tab |
 | Abrir um ou vários arquivos | ⌘O |
 | Abrir pasta | ⇧⌘O |
 | Abrir o arquivo atual em outra janela | ⇧⌘N |
 | Colocar duas janelas lado a lado | ⌥⌘T |
 | Arquivo anterior ou seguinte | ← ou → |
-| Filtrar arquivos | ⌘F |
+| Filtrar arquivos | ⌘F, ou ⌥⌘F com um PDF aberto |
 | Ajustar à janela ou exibir a 100% | ⌘0 ou ⌘1 |
 | Ajustar a janela ao tamanho da foto | ⌥⌘0 ou clique duplo no nome da foto |
 | Aumentar ou diminuir zoom | ⌘+ ou ⌘− |
 | Girar à esquerda ou à direita | ⌘L ou ⇧⌘L |
 | Recortar | ⌘K |
-| Cancelar recorte ou ajustar a imagem à janela | Esc |
-| Mostrar ou ocultar a lista de arquivos | ⌥⌘S |
+| Cancelar recorte, sair do modo leitura ou ajustar a imagem à janela | Esc |
+| Mostrar ou ocultar a barra lateral, com a lista de arquivos | ⌥⌘S |
+| Modo leitura: só o arquivo na tela | ⌥⌘R |
 | Salvar cópia | ⇧⌘S |
 
 ### Vídeos
@@ -95,13 +100,40 @@ Abra o menu **Janela** e escolha **Colocar duas janelas lado a lado** para organ
 
 | Ação | Atalho |
 | --- | --- |
+| Buscar no documento | ⌘F |
+| Resultado seguinte ou anterior | ⌘G ou ⇧⌘G, ou Return e ⇧Return no campo de busca |
+| Fechar a busca | Esc |
 | Rolar o documento | ↑ ou ↓ |
 | Página anterior ou seguinte | Page Up ou Page Down |
+| Ir para uma página | ⌥⌘G ou clique no número da página |
+| Voltar ao ponto de onde saiu, ou refazer o salto | ⌘[ ou ⌘] |
+| Mostrar as páginas ou o sumário na barra lateral | ⌥⌘2 ou ⌥⌘3 |
 | Ajustar à janela, 100%, aumentar ou diminuir zoom | ⌘0, ⌘1, ⌘+ ou ⌘− |
+| Ajustar à largura | ⌘2 |
+| Girar a página à esquerda ou à direita, só na tela | ⌘L ou ⇧⌘L; com ⌥, todas as páginas |
+| Exportar a página como imagem | ⇧⌘S |
+| Apresentar ou encerrar a apresentação | ⌥⌘P |
+| Imprimir | ⌘P |
+
+A busca ignora maiúsculas e acentos, destaca todas as ocorrências e começa pela página atual. Com a busca aberta, o mesmo texto é buscado em cada PDF que você abrir em seguida. O menu ⋯ da barra de páginas reúne **Buscar…**, os ajustes, a exibição, o tema, **Ir para página…** e **Imprimir…**.
+
+Em **Visualizar › Exibição do PDF**, ou no menu ⋯, escolha entre **Rolagem contínua**, **Página por vez** e **Duas páginas**. Em duas páginas, **Capa separada** deixa a capa sozinha e forma os pares como num livro aberto. O modo fica guardado com a posição de cada PDF. Em **Visualizar › Tema de leitura**, o tema **Sépia** deixa a página creme e o **Noturno** a deixa escura, com texto claro. O tema vale para todos os PDFs e muda só a tela: o arquivo e a impressão continuam como são.
+
+Para ler uma página escaneada de lado, gire-a com ⌘L ou ⇧⌘L. Com ⌥ (⌥⌘L ou ⌥⇧⌘L), giram todas as páginas. As mesmas opções, e **Voltar à orientação original**, ficam em **⋯ › Girar**. O giro vale só para a tela, o arquivo não muda, e fica guardado com a posição de cada PDF.
+
+Para usar uma página em outro lugar, escolha **Arquivo › Exportar página como imagem…** (⇧⌘S) ou **⋯ › Exportar página como imagem…**. A página atual sai em PNG ou JPEG, de 72 a 600 ppp, girada como na tela e com as cores originais, mesmo com um tema de leitura ativo. O Meridian lembra o formato e a resolução da última exportação. PDFs que não permitem copiar o conteúdo não podem ser exportados.
+
+Para mostrar um PDF como slides, escolha **Visualizar › Apresentar** (⌥⌘P) ou **⋯ › Apresentar**. A partir da página atual, cada página ocupa a tela inteira sobre fundo preto, sem a barra de menus e o Dock, e a tela não apaga. Avance com →, ↓, Espaço, Return, Page Down ou um clique, e volte com ←, ↑, ⇧Espaço, Page Up ou o botão direito; um gesto no trackpad troca uma página. Digite o número de uma página e pressione Return para ir até ela. B deixa a tela preta e W, branca; qualquer tecla volta ao slide. Ao mexer o mouse, uma barra discreta mostra a página e o botão **Sair**. Esc, ⌥⌘P ou ⌘W encerram a apresentação, e a leitura continua na página em que ela parou; ⌘[ volta ao ponto de antes. As páginas aparecem giradas como na tela e com as cores originais, mesmo com um tema de leitura ativo.
+
+Com um PDF aberto, a barra lateral ganha as abas **Pasta · Páginas · Sumário**: as miniaturas e o sumário marcam onde você está, e um clique leva até a página ou a seção. O Sumário só aparece nos PDFs que têm um. Se a janela tiver espaço, a barra lateral fica ao lado do documento, sem cobri-lo, e continua aberta enquanto você lê.
+
+Depois de seguir um link, uma seção do sumário, uma miniatura ou **Ir para página…**, o botão **Voltar** aparece na barra de páginas e leva de volta ao ponto de onde você saiu (⌘[); ⌘] refaz o salto. Rolar ou trocar de página com ‹ e › não conta como salto. Quando o arquivo muda no disco, por exemplo ao recompilar um documento LaTeX, o Meridian recarrega o PDF e continua no mesmo ponto.
+
+O Meridian lembra a página e o zoom de cada PDF e volta a esse ponto quando o documento é aberto de novo. PDFs protegidos por senha pedem a senha na própria janela, e ela vale até o Meridian ser fechado; enquanto o campo estiver vazio, ← e → continuam trocando de arquivo.
 
 Use a pinça do trackpad ou a roda do mouse para ampliar. Quando a imagem estiver ampliada, arraste para mover. No recorte, arraste os cantos para redimensionar ou arraste a área selecionada para movê-la.
 
-A foto ocupa a janela inteira. Os controles flutuam sobre ela em vidro: o nome no topo, as ferramentas numa coluna à direita e as miniaturas da pasta numa tira na base, que acompanha a imagem atual. Quando o mouse fica parado, tudo some; basta mexer o mouse para os controles voltarem. A lista completa da pasta, com busca, abre com ⌥⌘S ou ⌘F. Pressione Esc para ajustar uma imagem ampliada à janela. O botão de informações reúne as dimensões, o formato e o tamanho do arquivo.
+A foto ocupa a janela inteira. Os controles flutuam sobre ela em vidro: o nome no topo, as ferramentas numa coluna à direita e as miniaturas da pasta numa tira na base, que acompanha a imagem atual. Quando o mouse fica parado, tudo some; basta mexer o mouse para os controles voltarem. Para ler ou assistir sem nada por cima, use o **Modo leitura** (⌥⌘R, **Visualizar › Modo leitura** ou o botão de óculos na coluna de ferramentas): o nome, as ferramentas, a tira de miniaturas, as barras de páginas e de vídeo e os botões da janela saem da tela e não voltam com o mouse. O modo continua ao passar de arquivo com ← e →. A busca (⌘F), o campo de página (⌥⌘G) e a barra lateral (⌥⌘S, ⌥⌘2 ou ⌥⌘3) ainda abrem quando você pede. Esc ou ⌥⌘R saem do modo. A lista completa da pasta, com filtro por nome, abre com ⌥⌘S ou ⌘F (⌥⌘F quando um PDF está aberto). Pressione Esc para ajustar uma imagem ampliada à janela. O botão de informações reúne as dimensões, o formato e o tamanho do arquivo; em PDFs, também título, autor, tamanho do papel, datas e proteções.
 
 O Meridian mantém a foto na tela enquanto prepara a próxima e carrega mais detalhes conforme a resolução da janela e o zoom. A transição respeita a opção Reduzir Movimento do macOS.
 
@@ -112,7 +144,7 @@ O recorte e o giro podem ser exportados em PNG ou JPEG, na resolução da imagem
 - **Fotos:** JPG, PNG, HEIC, WebP, AVIF, TIFF, BMP, PSD, RAW de câmeras (DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2 e outros que o macOS reconhece).
 - **Imagens animadas:** GIF, PNG animado (APNG), WebP animado e HEICS se movem como no navegador, repetindo o número de vezes gravado no arquivo. Com **Reduzir Movimento** ativo no macOS, aparecem paradas.
 - **Vídeos:** MP4, MOV, M4V e 3GP, nos codecs que o macOS reproduz (como H.264, HEVC e ProRes). WebM e MKV não são compatíveis.
-- **PDF:** leitura com rolagem contínua, zoom e seleção de texto. Rotação, recorte e Salvar cópia ficam disponíveis só para fotos.
+- **PDF:** leitura em rolagem contínua, uma página por vez ou duas lado a lado, com zoom, ajuste à largura, busca, sumário, miniaturas das páginas, temas sépia e noturno, seleção de texto e impressão, inclusive de documentos protegidos por senha. Em PDFs, o giro vale só para a tela, e Salvar cópia exporta a página atual como imagem; o recorte fica disponível só para fotos.
 
 ## Compilar
 

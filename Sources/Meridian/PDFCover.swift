@@ -25,32 +25,53 @@ enum PDFCover {
             _ = document.unlockWithPassword("")
             guard document.isUnlocked else { return .failure(.locked) }
         }
-        guard document.numberOfPages > 0, let page = document.page(at: 1) else { return .failure(.unreadable) }
+        guard document.numberOfPages > 0, let page = document.page(at: 1),
+              let drawing = draw(page, maxPixel: maxPixel) else { return .failure(.unreadable) }
+        return .success(Result(image: drawing.image, pageSize: drawing.pageSize, pageCount: document.numberOfPages))
+    }
 
+    /// Desenha uma página sobre fundo branco, girada como o leitor a exibe, com o lado maior medindo `maxPixel`.
+    /// `extraTurns` soma quartos de volta no sentido horário ao giro gravado no arquivo, como o giro na tela.
+    static func draw(_ page: CGPDFPage, maxPixel: Int, extraTurns: Int = 0) -> (image: CGImage, pageSize: CGSize)? {
+        let size = orientedSize(of: page, extraTurns: extraTurns)
+        guard size.width > 0, size.height > 0 else { return nil }
+        return draw(page, scale: CGFloat(max(maxPixel, 1)) / max(size.width, size.height), extraTurns: extraTurns)
+    }
+
+    /// Tamanho da página em pontos, girada como o leitor a exibe.
+    static func orientedSize(of page: CGPDFPage, extraTurns: Int = 0) -> CGSize {
         let box = page.getBoxRect(.cropBox).standardized
-        guard box.width > 0, box.height > 0 else { return .failure(.unreadable) }
-        let turns = ((Int(page.rotationAngle) / 90) % 4 + 4) % 4
-        let pageSize = turns.isMultiple(of: 2) ? box.size : CGSize(width: box.height, height: box.width)
+        return turns(of: page, extraTurns: extraTurns).isMultiple(of: 2) ? box.size : CGSize(width: box.height, height: box.width)
+    }
 
-        let scale = CGFloat(max(maxPixel, 1)) / max(pageSize.width, pageSize.height)
+    private static func turns(of page: CGPDFPage, extraTurns: Int) -> Int {
+        ((Int(page.rotationAngle) / 90 + extraTurns) % 4 + 4) % 4
+    }
+
+    /// Desenha a página com `scale` pixels por ponto; cada lado mede o tamanho da página vezes a escala, arredondado.
+    static func draw(_ page: CGPDFPage, scale: CGFloat, extraTurns: Int = 0) -> (image: CGImage, pageSize: CGSize)? {
+        let box = page.getBoxRect(.cropBox).standardized
+        guard box.width > 0, box.height > 0, scale > 0 else { return nil }
+        let quarterTurns = turns(of: page, extraTurns: extraTurns)
+        let pageSize = quarterTurns.isMultiple(of: 2) ? box.size : CGSize(width: box.height, height: box.width)
+
         let width = max(1, Int((pageSize.width * scale).rounded()))
         let height = max(1, Int((pageSize.height * scale).rounded()))
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
-        else { return .failure(.unreadable) }
+        else { return nil }
 
         context.setFillColor(CGColor(gray: 1, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         context.interpolationQuality = .high
         context.scaleBy(x: CGFloat(width) / pageSize.width, y: CGFloat(height) / pageSize.height)
-        context.concatenate(orientation(turns: turns, box: box.size))
+        context.concatenate(orientation(turns: quarterTurns, box: box.size))
         context.translateBy(x: -box.minX, y: -box.minY)
         context.clip(to: box)
         context.drawPDFPage(page)
 
-        guard let image = context.makeImage() else { return .failure(.unreadable) }
-        return .success(Result(image: image, pageSize: pageSize, pageCount: document.numberOfPages))
+        return context.makeImage().map { ($0, pageSize) }
     }
 
     /// Gira a página no sentido horário, como o leitor de PDF a exibe, mantendo-a no primeiro quadrante.

@@ -9,10 +9,15 @@ enum CameraAction {
 struct CameraCommand {
     let id = UUID()
     let action: CameraAction
+    /// Pedido feito ao trocar de arquivo, e não por quem usa o app. O leitor de PDF o ignora: um documento
+    /// novo volta sozinho ao ponto onde a leitura parou, e um que continua aberto mantém o próprio ajuste.
+    var opensFile = false
 }
 
 enum OpenWindowPolicy {
     case reuseEmpty, alwaysNew
+    /// Numa aba nova da janela de origem.
+    case newTab
 }
 
 struct PresentedImage {
@@ -59,10 +64,19 @@ final class ViewerModel: ObservableObject {
     @Published private(set) var camera = CameraCommand(action: .fit)
     @Published private(set) var isPhotoOnly = false
     @Published private(set) var notice: String?
+    /// Altura da barra de título e da barra de abas, quando a janela mostra abas; o conteúdo começa abaixo delas.
+    @Published private(set) var windowTopInset: CGFloat = 0
+    @Published private(set) var noticeSymbol = "checkmark.circle"
+    /// Modo leitura: só o arquivo na tela. A tira de arquivos e os controles não voltam com o ponteiro, até a pessoa sair.
+    @Published private(set) var isReading = false
     @Published private(set) var sidebarVisible = true
     @Published private(set) var usesSidebarOverlay = false
     @Published private(set) var sidebarOverlayVisible = false
     @Published private(set) var searchRequest: UUID?
+    /// Aba que a barra lateral mostra com um PDF aberto. Fotos e vídeos sempre mostram a pasta.
+    @Published private(set) var pdfSidebarTab = SidebarTab(rawValue: UserDefaults.standard.string(forKey: "PDFSidebarTab") ?? "") ?? .files {
+        didSet { UserDefaults.standard.set(pdfSidebarTab.rawValue, forKey: "PDFSidebarTab") }
+    }
     @Published var filter = "" {
         didSet {
             if oldValue != filter && !replacingListing { applyFilter() }
@@ -86,6 +100,8 @@ final class ViewerModel: ObservableObject {
     let video = VideoPlayback()
     /// Estado compartilhado entre o visualizador de PDF e seus controles.
     let pdf = PDFNavigation()
+    /// Busca no texto do PDF atual.
+    let pdfSearch = PDFSearch()
     var zoom: CGFloat? { cameraReading.value.zoom }
     var isFit: Bool { cameraReading.value.fits }
 
@@ -100,10 +116,35 @@ final class ViewerModel: ObservableObject {
     }
 
     var canZoom: Bool { capabilities?.zoom == true }
-    var canRotate: Bool { capabilities?.rotate == true && !saving }
+    var canRotate: Bool { (capabilities?.rotate == true && !saving) || canRotatePDFPages }
+    /// Num PDF, o giro vale para as páginas e só na tela.
+    var canRotatePDFPages: Bool { current?.kind == .pdf && pdf.isReady }
     var canCrop: Bool { capabilities?.crop == true && !saving }
-    var canSaveCopy: Bool { capabilities?.saveCopy == true && !saving }
+    /// Num PDF, Salvar cópia exporta a página atual como imagem.
+    var canSaveCopy: Bool { (capabilities?.saveCopy == true && !saving) || canExportPDFPage }
+    /// A página só sai como imagem se o PDF permitir copiar o conteúdo, como a impressão respeita a permissão de imprimir.
+    var canExportPDFPage: Bool { current?.kind == .pdf && pdf.isReady && pdf.details?.allowsCopying == true && !saving }
     var canFitWindow: Bool { capabilities?.fitWindow == true && !cropMode }
+    /// Recursos que só existem com um PDF aberto e pronto para leitura.
+    var canFitWidth: Bool { current?.kind == .pdf && pdf.isReady }
+    var canGoToPage: Bool { current?.kind == .pdf && pdf.state.pageCount > 1 }
+    var canPrint: Bool { current?.kind == .pdf && pdf.canPrint }
+    var canChangePDFLayout: Bool { current?.kind == .pdf && pdf.isReady }
+    var canPresent: Bool { current?.kind == .pdf && pdf.isReady }
+
+    /// Abre a apresentação do PDF, ou a encerra se já estiver aberta.
+    func togglePresentation() {
+        if pdf.isPresenting {
+            pdf.endPresentation()
+        } else if canPresent {
+            pdf.present()
+        }
+    }
+    /// ⌘F busca no texto de um PDF aberto; nos outros arquivos, filtra a lista da pasta.
+    var canFind: Bool { canSearchDocument || canFilterFiles }
+    var canSearchDocument: Bool { current?.kind == .pdf && pdfSearch.hasDocument }
+    var canFindNext: Bool { current?.kind == .pdf && pdfSearch.hasMatches }
+    var canFilterFiles: Bool { folder != nil && !cropMode }
 
     private var positions: [URL: Int] = [:]
     private var rotations: [URL: Int] = [:]
@@ -115,12 +156,38 @@ final class ViewerModel: ObservableObject {
     private var detailLimit = 0
     private var pendingDetailLimit = 0
     private var keepToolsVisible = false
+    /// A barra lateral estava aberta ao entrar no modo leitura e volta ao sair.
+    private var sidebarBeforeReading = false
     private var replacingListing = false
     private var browsingDirection = 1
 
     var isSidebarShown: Bool {
         folder != nil && !isPhotoOnly && (usesSidebarOverlay ? sidebarOverlayVisible : sidebarVisible)
     }
+
+    /// Largura de janela a partir da qual a barra lateral de um PDF fica ao lado do documento.
+    static let sidebarDockingWidth: CGFloat = 640
+
+    /// Com um PDF, a barra lateral fica ao lado do documento em vez de cobri-lo, se a janela tiver espaço;
+    /// assim um clique no documento não a fecha.
+    func docksSidebar(width: CGFloat) -> Bool {
+        isSidebarShown && current?.kind == .pdf && width >= Self.sidebarDockingWidth
+    }
+
+    /// Páginas e sumário do PDF atual, quando ele já está aberto para leitura.
+    var pdfContents: PDFContents? {
+        guard current?.kind == .pdf, let contents = pdf.contents, contents.url == current?.url else { return nil }
+        return contents
+    }
+
+    /// Aba em uso. Um PDF sem sumário mostra as páginas no lugar dele.
+    var sidebarTab: SidebarTab {
+        guard let contents = pdfContents else { return .files }
+        return pdfSidebarTab == .outline && contents.outline.isEmpty ? .pages : pdfSidebarTab
+    }
+
+    var canShowPages: Bool { folder != nil && pdfContents != nil }
+    var canShowOutline: Bool { folder != nil && pdfContents?.outline.isEmpty == false }
 
     var canGoBack: Bool {
         guard let currentIndex else { return false }
@@ -177,6 +244,10 @@ final class ViewerModel: ObservableObject {
 
     func openInNewWindow(_ url: URL) {
         onOpenWindows?([url], .alwaysNew)
+    }
+
+    func openInNewTab(_ url: URL) {
+        onOpenWindows?([url], .newTab)
     }
 
     func open(_ url: URL, refreshing: Bool = false) {
@@ -251,9 +322,20 @@ final class ViewerModel: ObservableObject {
         if selectImage && currentIndex == nil { select(visibleEntries.first) }
     }
 
+    /// ⌘F: busca no texto do PDF aberto ou, nos outros arquivos, filtra a lista da pasta.
+    func find() {
+        if canSearchDocument {
+            pdfSearch.open()
+        } else {
+            showSearch()
+        }
+    }
+
+    /// Abre a lista da pasta com o cursor no filtro por nome.
     func showSearch() {
-        guard folder != nil, !cropMode else { return }
+        guard canFilterFiles else { return }
         if isPhotoOnly { revealTools() }
+        if pdfContents != nil { pdfSidebarTab = .files }
         if usesSidebarOverlay {
             sidebarOverlayVisible = true
         } else {
@@ -268,12 +350,31 @@ final class ViewerModel: ObservableObject {
 
     func toggleSidebar() {
         guard folder != nil else { return }
-        let shouldShow = !isSidebarShown
+        setSidebarShown(!isSidebarShown)
+    }
+
+    /// ⌥⌘2 e ⌥⌘3 num PDF: mostra a aba pedida ou, se ela já estiver à vista, fecha a barra lateral.
+    func toggleSidebar(_ tab: SidebarTab) {
+        guard folder != nil, pdfContents != nil else { return }
+        if isSidebarShown && sidebarTab == tab {
+            setSidebarShown(false)
+        } else {
+            pdfSidebarTab = tab
+            setSidebarShown(true)
+        }
+    }
+
+    /// Clique numa aba da barra lateral.
+    func chooseSidebarTab(_ tab: SidebarTab) {
+        if pdfContents != nil { pdfSidebarTab = tab }
+    }
+
+    private func setSidebarShown(_ shown: Bool) {
         if isPhotoOnly { revealTools() }
         if usesSidebarOverlay {
-            sidebarOverlayVisible = shouldShow
+            sidebarOverlayVisible = shown
         } else {
-            sidebarVisible = shouldShow
+            sidebarVisible = shown
         }
     }
 
@@ -287,6 +388,37 @@ final class ViewerModel: ObservableObject {
         if sidebarOverlayVisible { sidebarOverlayVisible = false }
     }
 
+    var canRead: Bool { current != nil && !cropMode }
+
+    func toggleReading() {
+        setReading(!isReading)
+    }
+
+    func setReading(_ reading: Bool) {
+        guard reading != isReading, !reading || canRead else { return }
+        if reading {
+            sidebarBeforeReading = isSidebarShown
+            showSidebar(false)
+            isReading = true
+            showNotice(Self.readingNotice, symbol: "eyeglasses")
+        } else {
+            isReading = false
+            if notice == Self.readingNotice { clearNotice() }
+            if sidebarBeforeReading && !isSidebarShown { showSidebar(true) }
+            sidebarBeforeReading = false
+        }
+    }
+
+    private static let readingNotice = "Modo leitura. Esc ou ⌥⌘R para sair"
+
+    private func showSidebar(_ shown: Bool) {
+        if usesSidebarOverlay {
+            sidebarOverlayVisible = shown
+        } else {
+            sidebarVisible = shown
+        }
+    }
+
     private func revealTools() {
         keepToolsVisible = true
         isPhotoOnly = false
@@ -295,6 +427,8 @@ final class ViewerModel: ObservableObject {
     func select(_ entry: MediaEntry?, force: Bool = false) {
         guard force || current != entry else { return }
         stopCrop()
+        if entry == nil { setReading(false) }
+        if entry?.kind != .pdf { pdfSearch.close(returnFocus: false) }
         previewTask?.cancel()
         detailTask?.cancel()
         prefetchTask?.cancel()
@@ -305,7 +439,7 @@ final class ViewerModel: ObservableObject {
         detailLimit = 0
         pendingDetailLimit = 0
         cameraReading.update(zoom: nil, fits: true)
-        changeCamera(.fit)
+        setCamera(.fit, opensFile: true)
         guard let entry else {
             presented = nil
             return
@@ -369,14 +503,22 @@ final class ViewerModel: ObservableObject {
     }
 
     func changeCamera(_ action: CameraAction) {
+        setCamera(action, opensFile: false)
+    }
+
+    private func setCamera(_ action: CameraAction, opensFile: Bool) {
         if action == .fit {
             keepToolsVisible = false
             if isPhotoOnly { isPhotoOnly = false }
         }
-        camera = CameraCommand(action: action)
+        camera = CameraCommand(action: action, opensFile: opensFile)
     }
 
     func rotate(_ delta: Int) {
+        if canRotatePDFPages {
+            pdf.rotate(by: delta)
+            return
+        }
         guard canRotate, let current else { return }
         turns = (turns + delta + 4) % 4
         rotations[current.url] = turns
@@ -387,8 +529,19 @@ final class ViewerModel: ObservableObject {
         changeCamera(.fit)
     }
 
+    /// Gira todas as páginas de um PDF; numa foto, gira a foto.
+    func rotateAll(_ delta: Int) {
+        if canRotatePDFPages {
+            pdf.rotate(by: delta, allPages: true)
+        } else {
+            rotate(delta)
+        }
+    }
+
     func startCrop() {
         guard canCrop, !cropMode else { return }
+        // O recorte precisa dos controles dele.
+        setReading(false)
         closeSidebarOverlay()
         cropRect = CropGeometry.initial
         cropRatio = .free
@@ -415,6 +568,10 @@ final class ViewerModel: ObservableObject {
     }
 
     func saveCopy() {
+        if current?.kind == .pdf {
+            exportPDFPage()
+            return
+        }
         guard let current, canSaveCopy, let window = hostWindow,
               window.attachedSheet == nil else { return }
         let rect = cropMode ? cropRect : CropGeometry.full
@@ -463,6 +620,85 @@ final class ViewerModel: ObservableObject {
                     self.showAlert(title: "Não foi possível salvar", message: error.localizedDescription)
                 }
             }
+        }
+    }
+
+    private static let exportFormatKey = "PDFExportFormat"
+    private static let exportResolutionKey = "PDFExportResolution"
+
+    /// Pede onde salvar a página atual do PDF como imagem, com o formato e a resolução.
+    func exportPDFPage() {
+        guard let current, canExportPDFPage, let window = hostWindow, window.attachedSheet == nil else { return }
+        let index = max(pdf.state.page - 1, 0)
+        let turns = pdf.state.turns.turns(of: index)
+        let pageSize = pdf.state.pageSize
+        let panel = NSSavePanel()
+        panel.title = "Exportar página como imagem"
+        panel.prompt = "Exportar"
+        panel.directoryURL = current.url.deletingLastPathComponent()
+        panel.nameFieldStringValue = "\(current.url.deletingPathExtension().lastPathComponent) – página \(index + 1).png"
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+
+        let defaults = UserDefaults.standard
+        let formatPicker = NSPopUpButton()
+        formatPicker.addItems(withTitles: CopyFormat.allCases.map(\.rawValue))
+        formatPicker.selectItem(withTitle: defaults.string(forKey: Self.exportFormatKey) ?? CopyFormat.png.rawValue)
+        let resolutionPicker = NSPopUpButton()
+        let locale = Locale(identifier: "pt_BR")
+        for resolution in PDFPageExport.resolutions {
+            let pixels = PDFPageExport.pixelSize(pageSize: pageSize, resolution: resolution)
+            let size = "\(Int(pixels.width).formatted(.number.locale(locale))) × \(Int(pixels.height).formatted(.number.locale(locale)))"
+            resolutionPicker.addItem(withTitle: "\(resolution) ppp · \(size) pixels")
+            resolutionPicker.lastItem?.tag = resolution
+        }
+        let saved = defaults.integer(forKey: Self.exportResolutionKey)
+        resolutionPicker.selectItem(withTag: PDFPageExport.resolutions.contains(saved) ? saved : PDFPageExport.defaultResolution)
+        let grid = NSGridView(views: [[NSTextField(labelWithString: "Formato:"), formatPicker],
+                                      [NSTextField(labelWithString: "Resolução:"), resolutionPicker]])
+        grid.column(at: 0).xPlacement = .trailing
+        grid.rowAlignment = .firstBaseline
+        grid.rowSpacing = 8
+        grid.columnSpacing = 8
+        let accessory = NSStackView(views: [grid])
+        accessory.edgeInsets = NSEdgeInsets(top: 10, left: 0, bottom: 10, right: 0)
+        let formatController = SaveFormatController(panel: panel, picker: formatPicker)
+        formatPicker.target = formatController
+        formatPicker.action = #selector(SaveFormatController.changeFormat)
+        formatController.changeFormat()
+        panel.accessoryView = accessory
+
+        panel.beginSheetModal(for: window) { [weak self, formatController] result in
+            guard result == .OK, let self, let destination = panel.url else { return }
+            let format = formatController.format
+            let resolution = resolutionPicker.selectedTag()
+            defaults.set(format.rawValue, forKey: Self.exportFormatKey)
+            defaults.set(resolution, forKey: Self.exportResolutionKey)
+            Task { await self.writePDFPage(index, turns: turns, of: current, resolution: resolution, format: format, to: destination) }
+        }
+    }
+
+    /// Desenha a página (contada a partir de 0) e a grava, fora da thread principal. Devolve se deu certo.
+    @discardableResult
+    func writePDFPage(_ index: Int, turns: Int, of entry: MediaEntry, resolution: Int, format: CopyFormat,
+                      to destination: URL) async -> Bool {
+        saving = true
+        let url = entry.url
+        let password = PDFPasswords.password(for: url)
+        let result = await Task.detached(priority: .userInitiated) {
+            Result { try PDFPageExport.write(url, password: password, page: index, turns: turns, resolution: resolution,
+                                             format: format, to: destination) }
+        }.value
+        saving = false
+        guard hostWindow != nil else { return false }
+        switch result {
+        case .success:
+            showNotice("Página exportada")
+            refresh()
+            return true
+        case let .failure(error):
+            showAlert(title: "Não foi possível exportar a página", message: error.localizedDescription)
+            return false
         }
     }
 
@@ -538,6 +774,10 @@ final class ViewerModel: ObservableObject {
         }
     }
 
+    func setWindowTopInset(_ inset: CGFloat) {
+        if windowTopInset != inset { windowTopInset = inset }
+    }
+
     func detachWindow() {
         hostWindow = nil
         onOpenWindows = nil
@@ -549,8 +789,14 @@ final class ViewerModel: ObservableObject {
         mediaKeyHandler = nil
     }
 
-    private func showNotice(_ message: String) {
+    /// O PDF atual mudou no disco e foi aberto de novo.
+    func pdfDidReload() {
+        showNotice("PDF recarregado")
+    }
+
+    private func showNotice(_ message: String, symbol: String = "checkmark.circle") {
         clearNotice()
+        noticeSymbol = symbol
         notice = message
         noticeTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(5))
@@ -594,6 +840,19 @@ private final class SaveFormatController: NSObject {
         panel.allowedContentTypes = [format.type]
         if let ext = format.type.preferredFilenameExtension {
             panel.nameFieldStringValue = "\(stem).\(ext)"
+        }
+    }
+}
+
+/// Abas da barra lateral: a pasta, as páginas do PDF e o sumário do PDF.
+enum SidebarTab: String {
+    case files, pages, outline
+
+    var title: String {
+        switch self {
+        case .files: "Pasta"
+        case .pages: "Páginas"
+        case .outline: "Sumário"
         }
     }
 }

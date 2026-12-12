@@ -162,13 +162,20 @@ enum ImageLibrary {
             throw LibraryError.exportFailed
         }
 
+        try writeImage(output, to: destination, format: format)
+    }
+
+    /// Grava a imagem num arquivo temporário ao lado do destino e só então o renomeia, para nunca deixar um
+    /// arquivo pela metade com o nome escolhido.
+    static func writeImage(_ image: CGImage, to destination: URL, format: CopyFormat, properties: [CFString: Any] = [:]) throws {
         let temporary = destination.deletingLastPathComponent().appendingPathComponent(".lume-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: temporary) }
         guard let writer = CGImageDestinationCreateWithURL(temporary as CFURL, format.type.identifier as CFString, 1, nil) else {
             throw LibraryError.exportFailed
         }
-        let options: [CFString: Any] = format == .jpeg ? [kCGImageDestinationLossyCompressionQuality: 0.94] : [:]
-        CGImageDestinationAddImage(writer, output, options as CFDictionary)
+        var options = properties
+        if format == .jpeg { options[kCGImageDestinationLossyCompressionQuality] = 0.94 }
+        CGImageDestinationAddImage(writer, image, options as CFDictionary)
         guard CGImageDestinationFinalize(writer) else { throw LibraryError.exportFailed }
         guard rename(temporary.path, destination.path) == 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
