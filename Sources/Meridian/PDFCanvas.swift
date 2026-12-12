@@ -38,7 +38,43 @@ struct PDFCanvas: NSViewRepresentable {
         var locate: (() -> PDFLocation?)?
         /// Recebe o ponto de onde o salto partiu; quem recebe decide se o documento andou o bastante para lembrar.
         var onJump: ((PDFLocation) -> Void)?
+        /// Clique antes do PDFView; devolve `true` se o tratou, como ao abrir uma nota.
+        var onPointerDown: ((NSEvent) -> Bool)?
+        /// O botão do mouse subiu: uma seleção de texto pode ter terminado, ou um campo de formulário, mudado.
+        var onPointerUp: (() -> Void)?
+        /// Itens que vão no topo do menu de contexto.
+        var contextItems: ((NSEvent) -> [NSMenuItem])?
         private var jumpDepth = 0
+        private var pointerIsDown = false
+
+        override func mouseDown(with event: NSEvent) {
+            if onPointerDown?(event) == true { return }
+            pointerIsDown = true
+            super.mouseDown(with: event)
+            // O PDFView pode acompanhar o arrasto da seleção dentro do próprio mouseDown e engolir o mouseUp.
+            if NSEvent.pressedMouseButtons & 1 == 0 { pointerFinished() }
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            super.mouseUp(with: event)
+            pointerFinished()
+        }
+
+        private func pointerFinished() {
+            guard pointerIsDown else { return }
+            pointerIsDown = false
+            onPointerUp?()
+        }
+
+        override func menu(for event: NSEvent) -> NSMenu? {
+            // Os itens são calculados antes de o PDFView mexer na seleção.
+            let items = contextItems?(event) ?? []
+            let menu = super.menu(for: event) ?? NSMenu()
+            guard !items.isEmpty else { return menu }
+            if !menu.items.isEmpty { menu.insertItem(.separator(), at: 0) }
+            for item in items.reversed() { menu.insertItem(item, at: 0) }
+            return menu
+        }
 
         override func setFrameSize(_ newSize: NSSize) {
             let changed = newSize != frame.size
@@ -113,6 +149,8 @@ final class PDFReader: NSObject {
     private var backStack: [PDFLocation] = []
     private var forwardStack: [PDFLocation] = []
     private static let historyLimit = 50
+    /// Editor da nota aberta, se houver.
+    private(set) var noteEditor: PDFNoteEditor?
 
     func attach(_ view: PDFCanvas.ReaderView, document: PDFDocument, model: ViewerModel, entry: URL, needsPassword: Bool) {
         self.view = view
@@ -146,6 +184,10 @@ final class PDFReader: NSObject {
         view.onResize = { [weak self] in self?.viewResized() }
         view.locate = { [weak self] in self?.location }
         view.onJump = { [weak self] origin in self?.jumped(from: origin) }
+        view.onPointerDown = { [weak self] event in self?.pointerDown(event) ?? false }
+        view.onPointerUp = { [weak self] in self?.pointerUp() }
+        view.contextItems = { [weak self] event in self?.contextItems(for: event) ?? [] }
+        trackForms()
 
         let center = NotificationCenter.default
         observers = [
@@ -164,7 +206,25 @@ final class PDFReader: NSObject {
             center.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.savePosition() }
             },
+            center.addObserver(forName: PDFEdits.didEditAnnotations, object: nil, queue: .main) { [weak self] note in
+                let document = note.object as? PDFDocument
+                let pages = note.userInfo?["pages"] as? [PDFPage] ?? []
+                MainActor.assumeIsolated {
+                    guard let view = self?.view, document != nil, view.document === document else { return }
+                    pages.forEach(view.annotationsChanged(on:))
+                }
+            },
         ]
+        // O valor digitado num campo de formulário só vale quando a edição termina.
+        for name in [NSText.didEndEditingNotification, NSControl.textDidEndEditingNotification] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let editor = note.object as? NSView
+                MainActor.assumeIsolated {
+                    guard let self, let view = self.view, let editor, editor.isDescendant(of: view) else { return }
+                    self.syncForms()
+                }
+            })
+        }
         if let clip = scrollView?.contentView {
             observers.append(center.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.scrolled() }
@@ -206,6 +266,7 @@ final class PDFReader: NSObject {
         if !turns.isEmpty { applyTurns(to: document, everyPage: false) }
         details = PDFDetails(document: document, needsPassword: needsPassword)
         if let entry { contents = PDFContents(document: document, url: entry) }
+        trackForms()
         backStack.removeAll { $0.page >= count }
         forwardStack.removeAll { $0.page >= count }
         if placed {
@@ -219,6 +280,7 @@ final class PDFReader: NSObject {
 
     func detach() {
         presentation?.end()
+        noteEditor?.finish()
         resign()
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
@@ -496,6 +558,234 @@ final class PDFReader: NSObject {
         view.contentFilters = theme.makeFilters()
     }
 
+    // MARK: Anotações
+
+    private var editContext: PDFEditContext? {
+        guard let document = view?.document, let entry else { return nil }
+        return PDFEditContext(document: document, url: entry, needsPassword: needsPassword)
+    }
+
+    /// Desfazer e Refazer do documento.
+    var undoManager: UndoManager? { view?.document.map(PDFEdits.undoManager(for:)) }
+
+    /// O PDF aceita marcações e notas; alguns protegidos não aceitam.
+    var canAnnotate: Bool { view?.document?.allowsCommenting == true }
+
+    var hasTextSelection: Bool {
+        !(view?.currentSelection?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Destaca, sublinha ou risca o texto selecionado, na cor escolhida.
+    func markSelection(_ kind: PDFMarkupKind, color: PDFMarkupColor = .current) {
+        guard canAnnotate, let view, let selection = view.currentSelection, let context = editContext else {
+            NSSound.beep()
+            return
+        }
+        let made = kind.annotations(for: selection, color: color)
+        guard !made.isEmpty else {
+            NSSound.beep()
+            return
+        }
+        PDFEdits.perform(kind.noun, in: context, pages: made.map(\.page)) {
+            for (page, annotation) in made { page.addAnnotation(annotation) }
+        } undo: {
+            for (page, annotation) in made { page.removeAnnotation(annotation) }
+        }
+        view.clearSelection()
+    }
+
+    func remove(_ annotation: PDFAnnotation, on page: PDFPage) {
+        guard let context = editContext else { return }
+        let name = PDFNote.isNote(annotation) ? "remoção da nota"
+            : "remoção do \(PDFMarkupKind(annotation: annotation)?.noun ?? "destaque")"
+        PDFEdits.perform(name, in: context, pages: [page]) {
+            page.removeAnnotation(annotation)
+        } undo: {
+            page.addAnnotation(annotation)
+        }
+    }
+
+    func recolor(_ annotation: PDFAnnotation, on page: PDFPage, to color: PDFMarkupColor) {
+        guard let context = editContext else { return }
+        let old = annotation.color
+        let new = PDFMarkupKind(annotation: annotation)?.paint(color) ?? color.color
+        PDFEdits.perform("mudança de cor", in: context, pages: [page]) {
+            annotation.color = new
+        } undo: {
+            annotation.color = old
+        }
+    }
+
+    /// Cria uma nota e abre o editor. Sem um ponto, a nota vai ao lado da seleção, ou ao canto da parte visível
+    /// da página atual.
+    func addNote(at point: CGPoint? = nil) {
+        guard canAnnotate, let view else {
+            NSSound.beep()
+            return
+        }
+        let page: PDFPage
+        let spot: CGPoint
+        if let point, let target = view.page(for: point, nearest: true) {
+            page = target
+            spot = view.convert(point, to: target)
+        } else if let selection = view.currentSelection, let target = selection.pages.first, hasTextSelection {
+            let bounds = selection.bounds(for: target)
+            page = target
+            spot = CGPoint(x: bounds.maxX + 4, y: bounds.maxY)
+        } else if let target = view.currentPage {
+            let box = target.bounds(for: view.displayBox)
+            let visible = view.convert(view.bounds, to: target).intersection(box)
+            let area = visible.isEmpty ? box : visible
+            page = target
+            spot = CGPoint(x: area.minX + 24, y: area.maxY - 24)
+        } else {
+            return
+        }
+        let note = PDFNote.make(at: spot, on: page, color: .current)
+        // Fica fora do Desfazer até ganhar texto; vazia, some ao fechar o editor.
+        page.addAnnotation(note)
+        view.annotationsChanged(on: page)
+        editNote(note, on: page, isNew: true)
+    }
+
+    func editNote(_ note: PDFAnnotation, on page: PDFPage, isNew: Bool = false) {
+        guard let view else { return }
+        noteEditor?.finish()
+        let editor = PDFNoteEditor(text: note.contents ?? "") { [weak self] text in
+            self?.noteClosed(note, on: page, isNew: isNew, text: text)
+        }
+        noteEditor = editor
+        editor.show(relativeTo: view.convert(note.bounds, from: page), of: view)
+    }
+
+    private func noteClosed(_ note: PDFAnnotation, on page: PDFPage, isNew: Bool, text: String) {
+        noteEditor = nil
+        let old = note.contents ?? ""
+        if isNew {
+            page.removeAnnotation(note)
+            view?.annotationsChanged(on: page)
+            if !text.isEmpty, let context = editContext {
+                note.contents = text
+                PDFEdits.perform("nota", in: context, pages: [page]) {
+                    page.addAnnotation(note)
+                } undo: {
+                    page.removeAnnotation(note)
+                }
+            }
+        } else if text != old, let context = editContext {
+            PDFEdits.perform("texto da nota", in: context, pages: [page]) {
+                note.contents = text
+            } undo: {
+                note.contents = old
+            }
+        }
+        if isCurrent { focusDocument() }
+    }
+
+    /// Nota ou marcação sob o ponto, nas coordenadas do `PDFView`.
+    private func annotation(at point: CGPoint) -> (page: PDFPage, annotation: PDFAnnotation)? {
+        guard let view, let page = view.page(for: point, nearest: false) else { return nil }
+        let spot = view.convert(point, to: page)
+        for annotation in page.annotations.reversed() {
+            if PDFNote.isNote(annotation) {
+                if annotation.bounds.insetBy(dx: -3, dy: -3).contains(spot) { return (page, annotation) }
+            } else if PDFMarkupKind(annotation: annotation) != nil,
+                      PDFMarkupKind.lines(of: annotation).contains(where: { $0.insetBy(dx: -1, dy: -2).contains(spot) }) {
+                return (page, annotation)
+            }
+        }
+        return nil
+    }
+
+    private func pointerDown(_ event: NSEvent) -> Bool {
+        guard canAnnotate, event.clickCount == 1, let view,
+              let (page, annotation) = annotation(at: view.convert(event.locationInWindow, from: nil)),
+              PDFNote.isNote(annotation) else { return false }
+        editNote(annotation, on: page)
+        return true
+    }
+
+    private func pointerUp() {
+        syncForms()
+        if model?.pdf.isMarking == true, hasTextSelection { markSelection(.current) }
+    }
+
+    private func contextItems(for event: NSEvent) -> [NSMenuItem] {
+        guard let view, canAnnotate else { return [] }
+        let point = view.convert(event.locationInWindow, from: nil)
+        if let (page, annotation) = annotation(at: point) {
+            var items: [NSMenuItem] = []
+            if PDFNote.isNote(annotation) {
+                items.append(PDFMenuAction("Editar nota") { [weak self] in self?.editNote(annotation, on: page) })
+                items.append(PDFMenuAction("Apagar nota") { [weak self] in self?.remove(annotation, on: page) })
+            } else if let kind = PDFMarkupKind(annotation: annotation) {
+                items.append(PDFMenuAction("Apagar \(kind.noun)") { [weak self] in self?.remove(annotation, on: page) })
+            }
+            let colors = NSMenu(title: "Cor")
+            for color in PDFMarkupColor.allCases {
+                colors.addItem(PDFMenuAction(color.title) { [weak self] in self?.recolor(annotation, on: page, to: color) })
+            }
+            let colorItem = NSMenuItem(title: "Cor", action: nil, keyEquivalent: "")
+            colorItem.submenu = colors
+            items.append(colorItem)
+            return items
+        }
+        var items: [NSMenuItem] = []
+        if hasTextSelection {
+            for kind in PDFMarkupKind.allCases {
+                items.append(PDFMenuAction(kind.command, key: kind.key, modifiers: [.control, .command]) { [weak self] in
+                    self?.markSelection(kind)
+                })
+            }
+        }
+        if view.page(for: point, nearest: false) != nil {
+            items.append(PDFMenuAction("Adicionar nota aqui") { [weak self] in self?.addNote(at: point) })
+        }
+        return items
+    }
+
+    // MARK: Formulários
+
+    private func trackForms() {
+        if let context = editContext { PDFEdits.trackForms(in: context) }
+    }
+
+    func syncForms() {
+        if let document = view?.document { PDFEdits.syncForms(of: document) }
+    }
+
+    /// Confirma o valor do campo de formulário que está sendo digitado.
+    func endFormEditing() {
+        guard let view, let window = view.window,
+              let responder = window.firstResponder as? NSView, responder !== view, responder.isDescendant(of: view) else { return }
+        window.makeFirstResponder(view)
+    }
+
+    // MARK: Cópia
+
+    /// Grava o documento, com as anotações e os campos, sem o giro da tela, e guarda a posição de leitura para a cópia.
+    func writeCopy(to destination: URL) throws {
+        guard let view, let document = view.document else { throw CocoaError(.fileWriteUnknown) }
+        noteEditor?.finish()
+        endFormEditing()
+        syncForms()
+        var rotations: [Int: Int] = [:]
+        if !turns.isEmpty {
+            for index in 0..<document.pageCount {
+                guard let page = document.page(at: index), let original = Self.fileRotations.object(forKey: page)?.intValue,
+                      original != page.rotation else { continue }
+                rotations[index] = original
+            }
+        }
+        let password = needsPassword ? entry.flatMap(PDFPasswords.password(for:)) : nil
+        try PDFEdits.writeCopy(of: document, password: password, fileRotations: rotations, to: destination)
+        savePosition()
+        if let entry, destination.standardizedFileURL != entry.standardizedFileURL {
+            PDFReadingMemory.save(PDFReadingMemory.position(for: entry), for: destination)
+            if let password { PDFPasswords.remember(password, for: destination) }
+        }
+    }
+
     // MARK: Impressão
 
     var canPrint: Bool { view?.document?.allowsPrinting == true && view?.window != nil }
@@ -706,6 +996,8 @@ final class PDFReader: NSObject {
 
     private func resign() {
         savePosition()
+        endFormEditing()
+        syncForms()
         guard let model else { return }
         model.pdfSearch.detach(self)
         // Só limpa o tratador se ainda for o deste leitor e nenhum vídeo tiver assumido as teclas.

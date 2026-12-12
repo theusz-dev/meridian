@@ -257,6 +257,13 @@ struct ViewerView: View {
                     .truncationMode(.middle)
                     .help(current.name)
                     .accessibilityAddTraits(.isHeader)
+                if model.isCurrentPDFEdited {
+                    Circle()
+                        .fill(MeridianTheme.accent)
+                        .frame(width: 6, height: 6)
+                        .help("Alterações não salvas. Arquivo › Salvar (⌘S), ou Salvar cópia do PDF (⌥⇧⌘S) para manter o original.")
+                        .accessibilityLabel("Alterações não salvas")
+                }
                 if let index = model.currentIndex {
                     Text("\(index + 1) de \(model.visibleEntries.count)")
                         .font(.system(size: 11, design: .monospaced))

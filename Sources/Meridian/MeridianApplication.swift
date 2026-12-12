@@ -46,6 +46,52 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
         return true
     }
 
+    /// Antes de encerrar, avisa dos PDFs com alterações que só existem na memória.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        for window in NSApp.windows { window.endEditing(for: nil) }
+        PDFEdits.syncAllForms()
+        let edited = PDFEdits.editedURLs
+        guard let first = edited.first else { return .terminateNow }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        if edited.count == 1 {
+            alert.messageText = "Salvar as alterações em “\(first.lastPathComponent)” antes de encerrar?"
+            alert.addButton(withTitle: "Salvar")
+        } else {
+            alert.messageText = "Há alterações não salvas em \(edited.count) PDFs."
+            alert.addButton(withTitle: "Revisar…")
+        }
+        alert.informativeText = "Marcações, notas e campos preenchidos que não forem salvos se perdem ao encerrar."
+        alert.addButton(withTitle: "Cancelar")
+        alert.addButton(withTitle: "Encerrar sem salvar").hasDestructiveAction = true
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            return show(first, thenSave: edited.count == 1) ? .terminateNow : .terminateCancel
+        case .alertThirdButtonReturn:
+            return .terminateNow
+        default:
+            return .terminateCancel
+        }
+    }
+
+    /// Traz à frente a janela que mostra o PDF, ou o abre na janela ativa. Com `save`, grava no próprio arquivo
+    /// quando ele está à vista; devolve se gravou, para o app poder encerrar.
+    private func show(_ url: URL, thenSave save: Bool) -> Bool {
+        let key = url.standardizedFileURL
+        let viewer = viewers.values.first { $0.model.current?.url.standardizedFileURL == key }
+        if let viewer {
+            viewer.window?.makeKeyAndOrderFront(nil)
+            return save && viewer.model.savePDF()
+        }
+        guard let target = activeViewer ?? viewers.values.first else {
+            openWindows([url], policy: .reuseEmpty)
+            return false
+        }
+        target.window?.makeKeyAndOrderFront(nil)
+        target.model.open(url)
+        return false
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
     }
@@ -197,7 +243,10 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
         file.addItem(.separator())
         item("Abrir arquivo atual em nova janela", #selector(duplicateImage), "n", modifiers: [.command, .shift], in: file)
         item("Abrir arquivo atual em nova aba", #selector(duplicateInTab), in: file)
+        item("Salvar", #selector(savePDF), "s", in: file)
+        item("Salvar cópia do PDF…", #selector(savePDFCopy), "s", modifiers: [.command, .option, .shift], in: file)
         item("Salvar cópia…", #selector(saveCopy), "s", modifiers: [.command, .shift], in: file)
+        item("Descartar alterações do PDF…", #selector(discardPDFEdits), in: file)
         item("Imprimir…", #selector(printDocument), "p", in: file)
         item("Mostrar no Finder", #selector(reveal), "r", modifiers: [.command, .shift], in: file)
         item("Atualizar pasta", #selector(refresh), "r", in: file)
@@ -205,6 +254,10 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
         file.addItem(withTitle: "Fechar janela", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
 
         let edit = section("Editar", in: menu)
+        edit.addItem(withTitle: "Desfazer", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Refazer", action: Selector(("redo:")), keyEquivalent: "z")
+            .keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(.separator())
         edit.addItem(withTitle: "Recortar texto", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         edit.addItem(withTitle: "Copiar", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: "Colar", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
@@ -214,6 +267,18 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
         item("Buscar seguinte", #selector(findNext), "g", in: edit)
         item("Buscar anterior", #selector(findPrevious), "g", modifiers: [.command, .shift], in: edit)
         item("Filtrar arquivos", #selector(filterFiles), "f", modifiers: [.command, .option], in: edit)
+        edit.addItem(.separator())
+        for kind in PDFMarkupKind.allCases {
+            item(kind.command, #selector(markSelection(_:)), kind.key, modifiers: [.control, .command], in: edit)
+                .representedObject = kind.rawValue
+        }
+        item("Adicionar nota", #selector(addPDFNote), "n", modifiers: [.control, .command], in: edit)
+        item("Marcador", #selector(toggleMarker), in: edit)
+        let colors = submenu("Cor da marcação", in: edit)
+        for color in PDFMarkupColor.allCases {
+            item(color.title, #selector(chooseMarkupColor(_:)), in: colors).representedObject = color.rawValue
+        }
+        edit.addItem(.separator())
         item("Recortar imagem", #selector(toggleCrop), "k", in: edit)
         item("Girar à esquerda", #selector(rotateLeft), "l", in: edit)
         item("Girar à esquerda", #selector(rotateAllLeft), "l", modifiers: [.command, .option], in: edit).isAlternate = true
@@ -309,6 +374,20 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
         case #selector(saveCopy):
             item.title = model?.current?.kind == .pdf ? "Exportar página como imagem…" : "Salvar cópia…"
             return model?.canSaveCopy == true
+        case #selector(savePDF):
+            return model?.canSavePDF == true
+        case #selector(savePDFCopy):
+            return model?.canSavePDFCopy == true
+        case #selector(discardPDFEdits):
+            return model?.isCurrentPDFEdited == true
+        case #selector(markSelection(_:)): return model?.canMarkPDFSelection == true
+        case #selector(addPDFNote): return model?.canAnnotatePDF == true
+        case #selector(toggleMarker):
+            item.state = model?.canAnnotatePDF == true && model?.pdf.isMarking == true ? .on : .off
+            return model?.canAnnotatePDF == true
+        case #selector(chooseMarkupColor(_:)):
+            item.state = PDFMarkupColor.current.rawValue == item.representedObject as? String ? .on : .off
+            return true
         case #selector(toggleCrop):
             item.title = model?.cropMode == true ? "Cancelar recorte" : "Recortar imagem"
             return model?.canCrop == true
@@ -500,6 +579,19 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
         if let model = activeViewer?.model, let current = model.current { model.openInNewWindow(current.url) }
     }
     @objc private func saveCopy() { activeViewer?.model.saveCopy() }
+    @objc private func savePDF() { activeViewer?.model.savePDF() }
+    @objc private func savePDFCopy() { activeViewer?.model.savePDFCopy() }
+    @objc private func discardPDFEdits() { activeViewer?.model.discardPDFEdits() }
+    @objc private func markSelection(_ sender: NSMenuItem) {
+        guard let kind = (sender.representedObject as? String).flatMap(PDFMarkupKind.init(rawValue:)) else { return }
+        activeViewer?.model.pdf.mark(kind)
+    }
+    @objc private func addPDFNote() { activeViewer?.model.pdf.addNote() }
+    @objc private func toggleMarker() { activeViewer?.model.pdf.toggleMarking() }
+    @objc private func chooseMarkupColor(_ sender: NSMenuItem) {
+        guard let color = (sender.representedObject as? String).flatMap(PDFMarkupColor.init(rawValue:)) else { return }
+        PDFMarkupColor.choose(color)
+    }
     @objc private func reveal() { activeViewer?.model.reveal() }
     @objc private func refresh() { activeViewer?.model.refresh() }
     @objc private func search() { activeViewer?.model.find() }

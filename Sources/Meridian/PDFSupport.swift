@@ -77,10 +77,19 @@ struct PDFStage: View {
                 await reload()
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: PDFEdits.didDiscard)) { note in
+            guard (note.object as? URL) == entry.url.standardizedFileURL else { return }
+            Task { await reload(force: true) }
+        }
     }
 
     private func load() async {
         let url = entry.url
+        // Um PDF com anotações ainda não salvas volta como ficou, e não como está no disco.
+        if let edited = PDFEdits.context(for: url) {
+            state = .ready(edited.document, needsPassword: edited.needsPassword)
+            return
+        }
         // O PDFDocument lê o índice do arquivo ao abrir; fora da thread principal para não travar a navegação.
         let loaded = await Task.detached(priority: .userInitiated) { LoadedDocument(PDFDocument(url: url)) }.value
         guard !Task.isCancelled else { return }
@@ -101,8 +110,10 @@ struct PDFStage: View {
         }
     }
 
-    /// O arquivo mudou no disco: abre de novo e troca o documento sem sair do ponto de leitura.
-    private func reload() async {
+    /// O arquivo mudou no disco: abre de novo e troca o documento sem sair do ponto de leitura. Com alterações
+    /// não salvas, continua no documento editado; `force`, depois de descartá-las, lê o disco mesmo assim.
+    private func reload(force: Bool = false) async {
+        guard force || !PDFEdits.isEdited(entry.url) else { return }
         guard case .ready = state else {
             // Talvez o PDF ainda estivesse sendo gravado quando foi aberto, ou a senha tenha mudado.
             await load()
@@ -119,7 +130,8 @@ struct PDFStage: View {
         // Uma gravação ainda pela metade fica para a próxima mudança; até lá, segue o documento anterior.
         guard document.pageCount > 0 else { return }
         state = .ready(document, needsPassword: needsPassword)
-        if isCurrent { model.pdfDidReload() }
+        // Depois do próprio Salvar, o arquivo novo no disco é o que já está na tela: troca sem aviso.
+        if isCurrent && !force && !PDFEdits.isOwnSave(url) { model.pdfDidReload() }
     }
 
     private func unlock(_ document: PDFDocument, with password: String) -> Bool {
@@ -166,6 +178,8 @@ final class PDFNavigation: ObservableObject {
     @Published var isEnteringPage = false
     /// A apresentação está aberta, cobrindo a tela.
     @Published private(set) var isPresenting = false
+    /// Modo marcador: o texto selecionado ganha o destaque (ou o estilo escolhido) ao soltar o botão.
+    @Published var isMarking = false
     private weak var reader: PDFReader?
     /// Leitor que instalou o `ViewerModel.mediaKeyHandler` por último.
     var keyOwner: ObjectIdentifier?
@@ -173,6 +187,12 @@ final class PDFNavigation: ObservableObject {
     /// Há um documento aberto e pronto para leitura.
     var isReady: Bool { reader != nil && state.pageCount > 0 }
     var canPrint: Bool { reader?.canPrint == true }
+    var canAnnotate: Bool { reader?.canAnnotate == true }
+    /// Leitor do documento atual, para quem precisa ir além dos comandos daqui.
+    var activeReader: PDFReader? { reader }
+    var hasTextSelection: Bool { reader?.hasTextSelection == true }
+    /// Desfazer e Refazer do documento atual.
+    var undoManager: UndoManager? { reader?.undoManager }
 
     func show(_ reader: PDFReader, state: State, details: PDFDetails?, contents: PDFContents?) {
         self.reader = reader
@@ -190,6 +210,7 @@ final class PDFNavigation: ObservableObject {
         contents = nil
         isEnteringPage = false
         isPresenting = false
+        isMarking = false
     }
 
     func previousPage() { reader?.goToPreviousPage() }
@@ -214,6 +235,20 @@ final class PDFNavigation: ObservableObject {
     }
 
     func nextPage() { reader?.goToNextPage() }
+    func mark(_ kind: PDFMarkupKind) { reader?.markSelection(kind) }
+    func addNote() { reader?.addNote() }
+    func syncForms() { reader?.syncForms() }
+    func writeCopy(to url: URL) throws {
+        guard let reader else { throw CocoaError(.fileWriteUnknown) }
+        try reader.writeCopy(to: url)
+    }
+
+    /// Liga ou desliga o marcador. Ao ligar com texto já selecionado, marca esse texto.
+    func toggleMarking() {
+        isMarking.toggle()
+        if isMarking && hasTextSelection { mark(.current) }
+        if !isMarking { reader?.focusDocument() }
+    }
     func fit(_ fit: PDFFit) { reader?.setFit(fit) }
     func printDocument() { reader?.printDocument() }
 
@@ -242,31 +277,40 @@ struct PDFControls: View {
     @ObservedObject var model: ViewerModel
 
     var body: some View {
-        PageControls(navigation: model.pdf, find: model.pdfSearch.open, export: model.exportPDFPage)
+        PageControls(navigation: model.pdf, find: model.pdfSearch.open, export: model.exportPDFPage,
+                     edited: model.isCurrentPDFEdited, save: { model.savePDF() }, saveCopy: model.savePDFCopy)
     }
 
     private struct PageControls: View {
         @ObservedObject var navigation: PDFNavigation
         let find: () -> Void
         let export: () -> Void
+        let edited: Bool
+        let save: () -> Void
+        let saveCopy: () -> Void
 
         var body: some View {
             let state = navigation.state
-            if state.pageCount > 1 {
+            if state.pageCount > 0 {
                 HStack(spacing: 2) {
-                    if let back = state.backPage {
-                        ReturnButton(page: back, action: navigation.goBack)
+                    if state.pageCount > 1 {
+                        if let back = state.backPage {
+                            ReturnButton(page: back, action: navigation.goBack)
+                        }
+                        PDFRoundButton(symbol: "chevron.left", label: "Página anterior", action: navigation.previousPage)
+                            .disabled(!state.canGoBack)
+                        PageIndicator(navigation: navigation)
+                        PDFRoundButton(symbol: "chevron.right", label: "Próxima página", action: navigation.nextPage)
+                            .disabled(!state.canGoForward)
+                        if let forward = state.forwardPage {
+                            PDFRoundButton(symbol: "arrow.uturn.forward", label: "Avançar para a página \(forward) (⌘])",
+                                           action: navigation.goForward)
+                        }
                     }
-                    PDFRoundButton(symbol: "chevron.left", label: "Página anterior", action: navigation.previousPage)
-                        .disabled(!state.canGoBack)
-                    PageIndicator(navigation: navigation)
-                    PDFRoundButton(symbol: "chevron.right", label: "Próxima página", action: navigation.nextPage)
-                        .disabled(!state.canGoForward)
-                    if let forward = state.forwardPage {
-                        PDFRoundButton(symbol: "arrow.uturn.forward", label: "Avançar para a página \(forward) (⌘])",
-                                       action: navigation.goForward)
+                    if navigation.canAnnotate {
+                        MarkerButton(navigation: navigation)
                     }
-                    OptionsMenu(navigation: navigation, find: find, export: export)
+                    OptionsMenu(navigation: navigation, find: find, export: export, edited: edited, save: save, saveCopy: saveCopy)
                 }
                 .padding(3)
                 .pdfGlass(in: Capsule())
@@ -357,11 +401,43 @@ struct PDFControls: View {
         }
     }
 
+    /// Marcador: ligado, o texto selecionado ganha o destaque ao soltar o botão. O clique com o botão direito
+    /// escolhe a cor e o estilo.
+    private struct MarkerButton: View {
+        @ObservedObject var navigation: PDFNavigation
+        @AppStorage(PDFMarkupColor.defaultsKey) private var color = PDFMarkupColor.yellow
+        @AppStorage(PDFMarkupKind.defaultsKey) private var kind = PDFMarkupKind.highlight
+        @State private var hover = false
+
+        var body: some View {
+            let on = navigation.isMarking
+            Button(action: navigation.toggleMarking) {
+                Image(systemName: kind.symbol)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(on ? Color(nsColor: color.color) : Color.white.opacity(0.92))
+                    .frame(width: 28, height: 28)
+                    .background(Circle().fill(Color.white.opacity(on ? 0.2 : hover ? 0.1 : 0)))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hover = $0 }
+            .contextMenu { MarkerChoices() }
+            .help(on ? "Marcador ligado: selecione um texto para marcá-lo. Clique para desligar."
+                     : "Marcador: selecione um texto para marcá-lo. Clique com o botão direito para escolher a cor.")
+            .accessibilityLabel("Marcador")
+            .accessibilityValue(on ? "Ligado" : "Desligado")
+            .accessibilityAddTraits(on ? .isSelected : [])
+        }
+    }
+
     /// Busca, ajuste, exibição, tema, giro, ir para página, exportação e impressão, num menu para não aumentar a barra.
     private struct OptionsMenu: View {
         @ObservedObject var navigation: PDFNavigation
         let find: () -> Void
         let export: () -> Void
+        let edited: Bool
+        let save: () -> Void
+        let saveCopy: () -> Void
         @AppStorage(PDFTheme.defaultsKey) private var theme = PDFTheme.normal
 
         var body: some View {
@@ -390,8 +466,22 @@ struct PDFControls: View {
                     Button("Voltar à orientação original", action: navigation.resetRotation)
                         .disabled(navigation.state.turns.isEmpty)
                 }
+                if navigation.canAnnotate {
+                    Menu("Marcação") {
+                        ForEach(PDFMarkupKind.allCases) { kind in
+                            Button("\(kind.command) seleção (⌃⌘\(kind.key.uppercased()))") { navigation.mark(kind) }
+                        }
+                        Button("Adicionar nota (⌃⌘N)", action: navigation.addNote)
+                        Divider()
+                        MarkerChoices()
+                    }
+                }
                 Divider()
                 Button("Ir para página… (⌥⌘G)", action: navigation.beginPageEntry)
+                    .disabled(navigation.state.pageCount < 2)
+                Button("Salvar (⌘S)", action: save)
+                    .disabled(!edited)
+                Button("Salvar cópia do PDF… (⌥⇧⌘S)", action: saveCopy)
                 Button("Exportar página como imagem… (⇧⌘S)", action: export)
                     .disabled(navigation.details?.allowsCopying != true)
                 Button("Imprimir… (⌘P)", action: navigation.printDocument)
@@ -415,6 +505,21 @@ struct PDFControls: View {
         }
     }
 
+}
+
+/// Cor e estilo do marcador, para o menu de contexto do botão e o menu de opções.
+private struct MarkerChoices: View {
+    @AppStorage(PDFMarkupColor.defaultsKey) private var color = PDFMarkupColor.yellow
+    @AppStorage(PDFMarkupKind.defaultsKey) private var kind = PDFMarkupKind.highlight
+
+    var body: some View {
+        Picker("Cor", selection: $color) {
+            ForEach(PDFMarkupColor.allCases) { Text($0.title).tag($0) }
+        }
+        Picker("Estilo do marcador", selection: $kind) {
+            ForEach(PDFMarkupKind.allCases) { Text($0.noun.capitalized).tag($0) }
+        }
+    }
 }
 
 /// Botão redondo das barras do PDF (páginas e busca).

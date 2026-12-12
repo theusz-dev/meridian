@@ -111,17 +111,26 @@ Abra o menu **Janela** e escolha **Colocar duas janelas lado a lado** para organ
 | Ajustar à janela, 100%, aumentar ou diminuir zoom | ⌘0, ⌘1, ⌘+ ou ⌘− |
 | Ajustar à largura | ⌘2 |
 | Girar a página à esquerda ou à direita, só na tela | ⌘L ou ⇧⌘L; com ⌥, todas as páginas |
+| Destacar, sublinhar ou riscar o texto selecionado | ⌃⌘H, ⌃⌘U ou ⌃⌘S |
+| Adicionar uma nota | ⌃⌘N |
+| Desfazer ou refazer uma marcação ou nota | ⌘Z ou ⇧⌘Z |
+| Salvar as marcações, as notas e os campos preenchidos no próprio arquivo | ⌘S |
+| Salvar tudo numa cópia, sem alterar o original | ⌥⇧⌘S |
 | Exportar a página como imagem | ⇧⌘S |
 | Apresentar ou encerrar a apresentação | ⌥⌘P |
 | Imprimir | ⌘P |
 
-A busca ignora maiúsculas e acentos, destaca todas as ocorrências e começa pela página atual. Com a busca aberta, o mesmo texto é buscado em cada PDF que você abrir em seguida. O menu ⋯ da barra de páginas reúne **Buscar…**, os ajustes, a exibição, o tema, **Ir para página…** e **Imprimir…**.
+A busca ignora maiúsculas e acentos, destaca todas as ocorrências e começa pela página atual. Com a busca aberta, o mesmo texto é buscado em cada PDF que você abrir em seguida. O menu ⋯ da barra de páginas reúne **Buscar…**, os ajustes, a exibição, o tema, a marcação, **Ir para página…**, **Salvar**, **Salvar cópia do PDF…** e **Imprimir…**.
 
 Em **Visualizar › Exibição do PDF**, ou no menu ⋯, escolha entre **Rolagem contínua**, **Página por vez** e **Duas páginas**. Em duas páginas, **Capa separada** deixa a capa sozinha e forma os pares como num livro aberto. O modo fica guardado com a posição de cada PDF. Em **Visualizar › Tema de leitura**, o tema **Sépia** deixa a página creme e o **Noturno** a deixa escura, com texto claro. O tema vale para todos os PDFs e muda só a tela: o arquivo e a impressão continuam como são.
 
 Para ler uma página escaneada de lado, gire-a com ⌘L ou ⇧⌘L. Com ⌥ (⌥⌘L ou ⌥⇧⌘L), giram todas as páginas. As mesmas opções, e **Voltar à orientação original**, ficam em **⋯ › Girar**. O giro vale só para a tela, o arquivo não muda, e fica guardado com a posição de cada PDF.
 
-Para usar uma página em outro lugar, escolha **Arquivo › Exportar página como imagem…** (⇧⌘S) ou **⋯ › Exportar página como imagem…**. A página atual sai em PNG ou JPEG, de 72 a 600 ppp, girada como na tela e com as cores originais, mesmo com um tema de leitura ativo. O Meridian lembra o formato e a resolução da última exportação. PDFs que não permitem copiar o conteúdo não podem ser exportados.
+Para usar uma página em outro lugar, escolha **Arquivo › Exportar página como imagem…** (⇧⌘S) ou **⋯ › Exportar página como imagem…**. A página atual sai em PNG ou JPEG, de 72 a 600 ppp, girada como na tela e com as cores originais, mesmo com um tema de leitura ativo. A imagem traz só o conteúdo da página, sem marcações, notas nem campos de formulário. O Meridian lembra o formato e a resolução da última exportação. PDFs que não permitem copiar o conteúdo não podem ser exportados.
+
+Para marcar um trecho, selecione o texto e escolha **Editar › Destacar** (⌃⌘H), **Sublinhar** (⌃⌘U) ou **Riscar** (⌃⌘S), ou clique na seleção com o botão direito. Para marcar vários trechos seguidos, ligue o marcador, o botão de caneta na barra de páginas: cada texto que você selecionar ganha o destaque ao soltar o botão do mouse. Clique no marcador com o botão direito para escolher a cor (amarelo, verde, azul, rosa ou roxo) e o estilo. **Editar › Adicionar nota** (⌃⌘N), ou **Adicionar nota aqui** no clique com o botão direito, põe uma nota na página e abre um balão para escrever; um clique na nota abre o texto de novo. Clique com o botão direito numa marcação ou nota para trocar a cor ou apagá-la. ⌘Z desfaz e ⇧⌘Z refaz. Campos de formulário podem ser preenchidos direto na página. PDFs protegidos que não permitem comentários não aceitam marcações nem notas.
+
+Marcações, notas e campos preenchidos ficam guardados enquanto o app estiver aberto, mesmo se você passar a outro arquivo e voltar, e um ponto ao lado do nome mostra que há alterações não salvas. **Arquivo › Salvar** (⌘S) grava tudo no próprio arquivo; se ele não puder ser alterado, o Meridian oferece salvar uma cópia. Para manter o original como está, escolha **Arquivo › Salvar cópia do PDF…** (⌥⇧⌘S), e a janela passa a mostrar a cópia. Nos dois casos, o PDF mantém a senha que tinha e sai sem o giro da tela. **Arquivo › Descartar alterações do PDF…** volta ao arquivo como está no disco. Ao encerrar o Meridian com alterações não salvas, ele pergunta antes. Enquanto houver alterações, o PDF não é recarregado quando o arquivo muda no disco.
 
 Para mostrar um PDF como slides, escolha **Visualizar › Apresentar** (⌥⌘P) ou **⋯ › Apresentar**. A partir da página atual, cada página ocupa a tela inteira sobre fundo preto, sem a barra de menus e o Dock, e a tela não apaga. Avance com →, ↓, Espaço, Return, Page Down ou um clique, e volte com ←, ↑, ⇧Espaço, Page Up ou o botão direito; um gesto no trackpad troca uma página. Digite o número de uma página e pressione Return para ir até ela. B deixa a tela preta e W, branca; qualquer tecla volta ao slide. Ao mexer o mouse, uma barra discreta mostra a página e o botão **Sair**. Esc, ⌥⌘P ou ⌘W encerram a apresentação, e a leitura continua na página em que ela parou; ⌘[ volta ao ponto de antes. As páginas aparecem giradas como na tela e com as cores originais, mesmo com um tema de leitura ativo.
 
@@ -144,7 +153,7 @@ O recorte e o giro podem ser exportados em PNG ou JPEG, na resolução da imagem
 - **Fotos:** JPG, PNG, HEIC, WebP, AVIF, TIFF, BMP, PSD, RAW de câmeras (DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2 e outros que o macOS reconhece).
 - **Imagens animadas:** GIF, PNG animado (APNG), WebP animado e HEICS se movem como no navegador, repetindo o número de vezes gravado no arquivo. Com **Reduzir Movimento** ativo no macOS, aparecem paradas.
 - **Vídeos:** MP4, MOV, M4V e 3GP, nos codecs que o macOS reproduz (como H.264, HEVC e ProRes). WebM e MKV não são compatíveis.
-- **PDF:** leitura em rolagem contínua, uma página por vez ou duas lado a lado, com zoom, ajuste à largura, busca, sumário, miniaturas das páginas, temas sépia e noturno, seleção de texto e impressão, inclusive de documentos protegidos por senha. Em PDFs, o giro vale só para a tela, e Salvar cópia exporta a página atual como imagem; o recorte fica disponível só para fotos.
+- **PDF:** leitura em rolagem contínua, uma página por vez ou duas lado a lado, com zoom, ajuste à largura, busca, sumário, miniaturas das páginas, temas sépia e noturno, seleção de texto e impressão, inclusive de documentos protegidos por senha. Também destaca, sublinha e risca texto, aceita notas e preenchimento de formulários, e salva tudo no próprio PDF ou numa cópia. Em PDFs, o giro vale só para a tela, e Salvar cópia (⇧⌘S) exporta a página atual como imagem; o recorte fica disponível só para fotos.
 
 ## Compilar
 

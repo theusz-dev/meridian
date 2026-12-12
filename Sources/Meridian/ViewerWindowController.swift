@@ -8,6 +8,9 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate {
     var onClose: ((NSWindow) -> Void)?
     private var titleSubscription: AnyCancellable?
     private var layoutObservation: NSKeyValueObservation?
+    private var editedSubscription: AnyCancellable?
+    /// Desfazer da janela quando o arquivo atual não é um PDF.
+    private let fallbackUndo = UndoManager()
     /// Todas as janelas do Meridian podem virar abas umas das outras.
     static let tabbingIdentifier = "Meridian.viewer"
 
@@ -39,6 +42,8 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate {
                 window?.title = "Meridian"
             }
         }
+        // O ponto no botão de fechar mostra que o PDF tem alterações ainda não salvas numa cópia.
+        editedSubscription = model.$isCurrentPDFEdited.sink { [weak window] in window?.isDocumentEdited = $0 }
         // A barra de abas aparece sob a barra de título transparente e cobriria o topo do arquivo e os controles.
         layoutObservation = window.observe(\.contentLayoutRect, options: [.initial, .new]) { [weak self] _, _ in
             DispatchQueue.main.async { self?.updateTopInset() }
@@ -68,6 +73,11 @@ final class ViewerWindowController: NSWindowController, NSWindowDelegate {
         let origin = CGPoint(x: x >= visible.minX && x + width <= visible.maxX ? x : visible.minX + margin,
                              y: y >= visible.minY && y + height <= visible.maxY ? y : visible.maxY - height - margin)
         window.setFrame(CGRect(origin: origin, size: CGSize(width: width, height: height)), display: false)
+    }
+
+    /// Cada PDF tem o próprio Desfazer, que continua valendo ao voltar a ele.
+    func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {
+        (model.current?.kind == .pdf ? model.pdf.undoManager : nil) ?? fallbackUndo
     }
 
     func windowWillClose(_ notification: Notification) {

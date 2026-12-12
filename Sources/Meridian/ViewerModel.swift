@@ -64,6 +64,8 @@ final class ViewerModel: ObservableObject {
     @Published private(set) var camera = CameraCommand(action: .fit)
     @Published private(set) var isPhotoOnly = false
     @Published private(set) var notice: String?
+    /// O PDF atual tem anotações ou campos preenchidos ainda não salvos numa cópia.
+    @Published private(set) var isCurrentPDFEdited = false
     /// Altura da barra de título e da barra de abas, quando a janela mostra abas; o conteúdo começa abaixo delas.
     @Published private(set) var windowTopInset: CGFloat = 0
     @Published private(set) var noticeSymbol = "checkmark.circle"
@@ -132,6 +134,109 @@ final class ViewerModel: ObservableObject {
     var canChangePDFLayout: Bool { current?.kind == .pdf && pdf.isReady }
     var canPresent: Bool { current?.kind == .pdf && pdf.isReady }
 
+    /// Marcações e notas: com o PDF pronto e permitindo comentários.
+    var canAnnotatePDF: Bool { current?.kind == .pdf && pdf.isReady && pdf.canAnnotate }
+    var canMarkPDFSelection: Bool { canAnnotatePDF && pdf.hasTextSelection }
+    var canSavePDFCopy: Bool { current?.kind == .pdf && pdf.isReady && !saving }
+    var canSavePDF: Bool { canSavePDFCopy && isCurrentPDFEdited }
+
+    init() {
+        editsObserver = NotificationCenter.default.addObserver(forName: PDFEdits.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshEdited() }
+        }
+    }
+
+    private func refreshEdited() {
+        let edited = current.map { $0.kind == .pdf && PDFEdits.isEdited($0.url) } ?? false
+        if isCurrentPDFEdited != edited { isCurrentPDFEdited = edited }
+    }
+
+    /// Grava as marcações, as notas e os campos preenchidos no próprio arquivo. O arquivo novo só substitui o antigo
+    /// depois de pronto. Se o arquivo não puder ser alterado, oferece salvar uma cópia. Devolve se gravou.
+    @discardableResult
+    func savePDF() -> Bool {
+        guard let current, canSavePDFCopy, let window = hostWindow, window.attachedSheet == nil else { return false }
+        pdf.syncForms()
+        let url = current.url
+        guard PDFEdits.isEdited(url) else { return false }
+        let files = FileManager.default
+        guard files.isWritableFile(atPath: url.path), files.isWritableFile(atPath: url.deletingLastPathComponent().path) else {
+            offerPDFCopy(of: current, in: window, reason: "Você não tem permissão para alterar este arquivo ou a pasta em que ele está.")
+            return false
+        }
+        do {
+            PDFEdits.noteOwnSave(url)
+            try pdf.writeCopy(to: url)
+        } catch {
+            offerPDFCopy(of: current, in: window, reason: error.localizedDescription)
+            return false
+        }
+        PDFEdits.discard(url, reload: false)
+        showNotice("Salvo: \(current.name)")
+        return true
+    }
+
+    private func offerPDFCopy(of entry: MediaEntry, in window: NSWindow, reason: String) {
+        let alert = NSAlert()
+        alert.messageText = "Não foi possível salvar “\(entry.name)”"
+        alert.informativeText = "\(reason) Você pode salvar uma cópia em outro lugar."
+        alert.addButton(withTitle: "Salvar cópia…")
+        alert.addButton(withTitle: "Cancelar")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            if response == .alertFirstButtonReturn { self?.savePDFCopy() }
+        }
+    }
+
+    /// Pede onde salvar uma cópia do PDF com as anotações e os campos preenchidos. O original não muda; depois de
+    /// salvar, a janela passa a mostrar a cópia.
+    func savePDFCopy() {
+        guard let current, canSavePDFCopy, let window = hostWindow, window.attachedSheet == nil else { return }
+        pdf.syncForms()
+        let url = current.url
+        let suffix = !PDFEdits.isEdited(url) ? "cópia" : PDFEdits.onlyFormsEdited(url) ? "preenchido" : "anotado"
+        let panel = NSSavePanel()
+        panel.title = "Salvar cópia do PDF"
+        panel.message = "O arquivo original continua como está."
+        panel.prompt = "Salvar cópia"
+        panel.directoryURL = url.deletingLastPathComponent()
+        panel.nameFieldStringValue = "\(url.deletingPathExtension().lastPathComponent) (\(suffix)).pdf"
+        panel.allowedContentTypes = [.pdf]
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        panel.beginSheetModal(for: window) { [weak self] result in
+            guard result == .OK, let self, let destination = panel.url else { return }
+            self.finishPDFCopy(of: current, to: destination)
+        }
+    }
+
+    /// Grava a cópia e a abre. Devolve se deu certo.
+    @discardableResult
+    func finishPDFCopy(of entry: MediaEntry, to destination: URL) -> Bool {
+        do {
+            try pdf.writeCopy(to: destination)
+        } catch {
+            showAlert(title: "Não foi possível salvar a cópia", message: error.localizedDescription)
+            return false
+        }
+        PDFEdits.discard(entry.url, reload: destination.standardizedFileURL != entry.url.standardizedFileURL)
+        open(destination)
+        showNotice("Cópia salva: \(destination.lastPathComponent)")
+        return true
+    }
+
+    /// Volta o PDF atual ao que está no disco, depois de confirmar.
+    func discardPDFEdits() {
+        guard let current, PDFEdits.isEdited(current.url), let window = hostWindow, window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "Descartar as alterações em “\(current.name)”?"
+        alert.informativeText = "As marcações, as notas e os campos preenchidos voltam a ser como estão no arquivo. Não é possível desfazer."
+        alert.addButton(withTitle: "Descartar").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancelar")
+        alert.beginSheetModal(for: window) { response in
+            if response == .alertFirstButtonReturn { PDFEdits.discard(current.url) }
+        }
+    }
+
     /// Abre a apresentação do PDF, ou a encerra se já estiver aberta.
     func togglePresentation() {
         if pdf.isPresenting {
@@ -153,6 +258,7 @@ final class ViewerModel: ObservableObject {
     private var detailTask: Task<Void, Never>?
     private var prefetchTask: Task<Void, Never>?
     private var noticeTask: Task<Void, Never>?
+    private var editsObserver: NSObjectProtocol?
     private var detailLimit = 0
     private var pendingDetailLimit = 0
     private var keepToolsVisible = false
@@ -433,6 +539,7 @@ final class ViewerModel: ObservableObject {
         detailTask?.cancel()
         prefetchTask?.cancel()
         current = entry
+        refreshEdited()
         currentIndex = entry.flatMap { positions[$0.url] }
         turns = entry.flatMap { rotations[$0.url] } ?? 0
         previewFailed = false
@@ -787,6 +894,8 @@ final class ViewerModel: ObservableObject {
         prefetchTask?.cancel()
         noticeTask?.cancel()
         mediaKeyHandler = nil
+        if let editsObserver { NotificationCenter.default.removeObserver(editsObserver) }
+        editsObserver = nil
     }
 
     /// O PDF atual mudou no disco e foi aberto de novo.
