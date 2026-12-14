@@ -195,6 +195,10 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
                 return nil
             }
         }
+        if modifiers.isEmpty, [123, 124].contains(event.keyCode), !(window.firstResponder is NSTextView),
+           model.turnPDFPage(forward: event.keyCode == 124) {
+            return nil
+        }
         if !(window.firstResponder is NSTextView), !model.cropMode, let handler = model.mediaKeyHandler, handler(event) {
             return nil
         }

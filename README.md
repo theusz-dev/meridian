@@ -104,7 +104,7 @@ Abra o menu **Janela** e escolha **Colocar duas janelas lado a lado** para organ
 | Resultado seguinte ou anterior | ⌘G ou ⇧⌘G, ou Return e ⇧Return no campo de busca |
 | Fechar a busca | Esc |
 | Rolar o documento | ↑ ou ↓ |
-| Página anterior ou seguinte | Page Up ou Page Down |
+| Página anterior ou seguinte | Page Up ou Page Down; no modo leitura, também ← ou → |
 | Ir para uma página | ⌥⌘G ou clique no número da página |
 | Voltar ao ponto de onde saiu, ou refazer o salto | ⌘[ ou ⌘] |
 | Mostrar as páginas ou o sumário na barra lateral | ⌥⌘2 ou ⌥⌘3 |
@@ -142,7 +142,7 @@ O Meridian lembra a página e o zoom de cada PDF e volta a esse ponto quando o d
 
 Use a pinça do trackpad ou a roda do mouse para ampliar. Quando a imagem estiver ampliada, arraste para mover. No recorte, arraste os cantos para redimensionar ou arraste a área selecionada para movê-la.
 
-A foto ocupa a janela inteira. Os controles flutuam sobre ela em vidro: o nome no topo, as ferramentas numa coluna à direita e as miniaturas da pasta numa tira na base, que acompanha a imagem atual. Quando o mouse fica parado, tudo some; basta mexer o mouse para os controles voltarem. Para ler ou assistir sem nada por cima, use o **Modo leitura** (⌥⌘R, **Visualizar › Modo leitura** ou o botão de óculos na coluna de ferramentas): o nome, as ferramentas, a tira de miniaturas, as barras de páginas e de vídeo e os botões da janela saem da tela e não voltam com o mouse. O modo continua ao passar de arquivo com ← e →. A busca (⌘F), o campo de página (⌥⌘G) e a barra lateral (⌥⌘S, ⌥⌘2 ou ⌥⌘3) ainda abrem quando você pede. Esc ou ⌥⌘R saem do modo. A lista completa da pasta, com filtro por nome, abre com ⌥⌘S ou ⌘F (⌥⌘F quando um PDF está aberto). Pressione Esc para ajustar uma imagem ampliada à janela. O botão de informações reúne as dimensões, o formato e o tamanho do arquivo; em PDFs, também título, autor, tamanho do papel, datas e proteções.
+A foto ocupa a janela inteira. Os controles flutuam sobre ela em vidro: o nome no topo, as ferramentas numa coluna à direita e as miniaturas da pasta numa tira na base, que acompanha a imagem atual. Quando o mouse fica parado, tudo some; basta mexer o mouse para os controles voltarem. Para ler ou assistir sem nada por cima, use o **Modo leitura** (⌥⌘R, **Visualizar › Modo leitura** ou o botão de óculos na coluna de ferramentas): o nome, as ferramentas, a tira de miniaturas, as barras de páginas e de vídeo e os botões da janela saem da tela e não voltam com o mouse. O modo continua ao passar de arquivo com ← e →. Num PDF, ← e → passam as páginas enquanto o modo estiver ativo; para ir a outro arquivo, saia do modo. A busca (⌘F), o campo de página (⌥⌘G) e a barra lateral (⌥⌘S, ⌥⌘2 ou ⌥⌘3) ainda abrem quando você pede. Esc ou ⌥⌘R saem do modo. A lista completa da pasta, com filtro por nome, abre com ⌥⌘S ou ⌘F (⌥⌘F quando um PDF está aberto). Pressione Esc para ajustar uma imagem ampliada à janela. O botão de informações reúne as dimensões, o formato e o tamanho do arquivo; em PDFs, também título, autor, tamanho do papel, datas e proteções.
 
 O Meridian mantém a foto na tela enquanto prepara a próxima e carrega mais detalhes conforme a resolução da janela e o zoom. A transição respeita a opção Reduzir Movimento do macOS.
 

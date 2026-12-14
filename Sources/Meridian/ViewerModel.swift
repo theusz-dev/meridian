@@ -500,6 +500,13 @@ final class ViewerModel: ObservableObject {
         setReading(!isReading)
     }
 
+    /// No modo leitura de um PDF, ← e → passam as páginas em vez de trocar de arquivo. Devolve se passou.
+    func turnPDFPage(forward: Bool) -> Bool {
+        guard isReading, current?.kind == .pdf, pdf.state.pageCount > 0 else { return false }
+        if forward { pdf.nextPage() } else { pdf.previousPage() }
+        return true
+    }
+
     func setReading(_ reading: Bool) {
         guard reading != isReading, !reading || canRead else { return }
         if reading {
