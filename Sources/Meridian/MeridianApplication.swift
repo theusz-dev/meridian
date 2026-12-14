@@ -6,6 +6,7 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
     private let frameName = "Meridian Main Window"
     private let updates = UpdateController()
     private var viewers: [ObjectIdentifier: ViewerWindowController] = [:]
+    private var boards: [LayoutBoardController] = []
     private var pendingURLs: [URL] = []
     private var ready = false
     private var changingDefaultViewer = false
@@ -244,6 +245,8 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
         let recentItem = NSMenuItem(title: "Abrir recentes", action: nil, keyEquivalent: "")
         file.addItem(recentItem)
         file.setSubmenu(recent, for: recentItem)
+        file.addItem(.separator())
+        item("Novo layout…", #selector(newLayoutBoard), "l", modifiers: [.command, .control], in: file)
         file.addItem(.separator())
         item("Abrir arquivo atual em nova janela", #selector(duplicateImage), "n", modifiers: [.command, .shift], in: file)
         item("Abrir arquivo atual em nova aba", #selector(duplicateInTab), in: file)
@@ -559,6 +562,19 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
     }
 
     /// Aba vazia na janela ativa, pronta para abrir uma pasta ou receber um arquivo arrastado.
+    /// Abre uma mesa de layout com as imagens da pasta ativa à disposição; a foto atual já vem escolhida.
+    @objc private func newLayoutBoard() {
+        let model = activeViewer?.model
+        let images = model?.visibleEntries.filter { $0.kind == .image } ?? []
+        let selected = model?.current.flatMap { $0.kind == .image ? [$0] : nil } ?? []
+        let board = LayoutBoardController(candidates: images, selected: selected,
+                                          folderName: model?.folder?.lastPathComponent)
+        board.onClose = { [weak self] closed in self?.boards.removeAll { $0 === closed } }
+        boards.append(board)
+        board.show(on: activeViewer?.window?.screen, fullScreen: false)
+        board.model.isChoosing = true
+    }
+
     @objc private func newTab() {
         let source = activeViewer
         let viewer = makeViewer(relativeTo: source)
