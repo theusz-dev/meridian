@@ -64,6 +64,10 @@ Para manter vários arquivos na mesma janela, use abas: ⌘T abre uma aba vazia,
 
 Abra o menu **Janela** e escolha **Colocar duas janelas lado a lado** para organizar a janela ativa e outra janela visível na mesma tela. Também é possível mover e redimensionar cada janela livremente.
 
+Para ver várias fotos ao mesmo tempo na mesma janela, escolha **Arquivo › Novo layout…** (⌃⌘L). Marque as fotos da pasta na ordem em que devem aparecer, ou use **Adicionar…** para trazer fotos e pastas de outros lugares, escolha o monitor e se o layout abre em tela cheia, e clique em **Montar layout**. As fotos dividem a tela inteira, sem sobras, em **Grade**, **Colunas**, **Linhas** ou **Mosaico**, que corta a tela em quadros de tamanhos variados. O botão de embaralhar muda a ordem e gera outro mosaico, e o botão ao lado alterna entre preencher cada quadro e mostrar a foto inteira. Para montar um layout em cada monitor, abra um novo layout para cada um e use o botão de monitor da barra para levá-lo à tela certa.
+
+Cada quadro tem o próprio zoom: amplie com a pinça, a roda do mouse ou ⌘ com rolagem, arraste para mover a foto e dê um clique duplo para alternar entre o zoom e o enquadramento inicial. Arraste o vão entre dois quadros para mudar o tamanho deles, e os vizinhos se ajustam; um clique duplo no vão deixa os dois iguais. Para mudar um quadro de lugar, arraste pela alça que aparece no canto dele: solte perto da borda de outro quadro para encaixá-lo daquele lado, ou no centro para trocar os dois de lugar. Clique com o botão direito num quadro para **Trocar imagem…** ou **Remover do layout**. Arrastar fotos do Finder para a janela as acrescenta ao layout. Mudar o arranjo, embaralhar ou escolher as fotos de novo monta o layout do zero.
+
 ## Atalhos
 
 | Ação | Atalho |
@@ -75,6 +79,7 @@ Abra o menu **Janela** e escolha **Colocar duas janelas lado a lado** para organ
 | Abrir pasta | ⇧⌘O |
 | Abrir o arquivo atual em outra janela | ⇧⌘N |
 | Colocar duas janelas lado a lado | ⌥⌘T |
+| Novo layout com várias fotos na mesma janela | ⌃⌘L |
 | Arquivo anterior ou seguinte | ← ou → |
 | Filtrar arquivos | ⌘F, ou ⌥⌘F com um PDF aberto |
 | Ajustar à janela ou exibir a 100% | ⌘0 ou ⌘1 |
