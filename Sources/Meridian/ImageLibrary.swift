@@ -94,12 +94,15 @@ enum ImageLibrary {
             entries.append(entry(input, kind: .image, values: try input.resourceValues(forKeys: keys)))
         }
         try Task.checkCancellation()
-        entries.sort { lhs, rhs in
-            let order = lhs.name.localizedStandardCompare(rhs.name)
-            return order == .orderedSame ? lhs.name < rhs.name : order == .orderedAscending
-        }
+        entries.sort(by: naturalOrder)
         try Task.checkCancellation()
         return FolderContents(folder: folder, entries: entries, selection: isDirectory ? nil : input)
+    }
+
+    /// Ordem natural de nome, como no Finder: "foto 2" antes de "foto 10".
+    static func naturalOrder(_ lhs: MediaEntry, _ rhs: MediaEntry) -> Bool {
+        let order = lhs.name.localizedStandardCompare(rhs.name)
+        return order == .orderedSame ? lhs.name < rhs.name : order == .orderedAscending
     }
 
     private static func isRegularFile(_ url: URL, values: URLResourceValues) -> Bool {

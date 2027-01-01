@@ -6,29 +6,24 @@ struct VideoControls: View {
 
     var body: some View {
         if let current = model.current, current.kind == .video, model.preview != nil {
-            VideoControlBar(playback: model.video, url: current.url)
+            VideoControlBar(playback: model.video, url: current.url, saving: model.saving, saveFrame: model.saveVideoFrame)
         }
     }
 }
 
-/// Barra em vidro: reproduzir/pausar, tempo, linha do tempo arrastável, duração, opções e mudo.
+/// Barra em vidro: reproduzir/pausar, tempo, linha do tempo arrastável, duração, salvar quadro, opções e mudo.
 private struct VideoControlBar: View {
     @ObservedObject var playback: VideoPlayback
     let url: URL
+    let saving: Bool
+    let saveFrame: () -> Void
 
     var body: some View {
         if playback.url == url {
-            HStack(spacing: 6) {
-                VideoRoundButton(symbol: playback.isPlaying ? "pause.fill" : "play.fill",
-                                 label: playback.isPlaying ? "Pausar (Espaço)" : "Reproduzir (Espaço)",
-                                 action: playback.togglePlay)
-                    .disabled(playback.failed)
-                VideoTimeline(playback: playback, clock: playback.clock)
-                VideoOptionsMenu(playback: playback)
-                VideoRoundButton(symbol: playback.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                                 label: playback.isMuted ? "Ativar som (M)" : "Silenciar (M)",
-                                 active: playback.isMuted,
-                                 action: playback.toggleMute)
+            // Em janelas muito estreitas, o botão da câmera dá lugar à linha do tempo; o comando continua nos menus.
+            ViewThatFits(in: .horizontal) {
+                controls(showsCamera: true)
+                controls(showsCamera: false)
             }
             .padding(.horizontal, 6)
             .frame(height: 44)
@@ -39,6 +34,25 @@ private struct VideoControlBar: View {
             .padding(.bottom, 8)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Controles do vídeo")
+        }
+    }
+
+    private func controls(showsCamera: Bool) -> some View {
+        HStack(spacing: 6) {
+            VideoRoundButton(symbol: playback.isPlaying ? "pause.fill" : "play.fill",
+                             label: playback.isPlaying ? "Pausar (Espaço)" : "Reproduzir (Espaço)",
+                             action: playback.togglePlay)
+                .disabled(playback.failed)
+            VideoTimeline(playback: playback, clock: playback.clock)
+            if showsCamera {
+                VideoRoundButton(symbol: "camera", label: "Salvar quadro como imagem (⇧⌘S)", action: saveFrame)
+                    .disabled(!playback.isLoaded || saving)
+            }
+            VideoOptionsMenu(playback: playback)
+            VideoRoundButton(symbol: playback.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                             label: playback.isMuted ? "Ativar som (M)" : "Silenciar (M)",
+                             active: playback.isMuted,
+                             action: playback.toggleMute)
         }
     }
 }

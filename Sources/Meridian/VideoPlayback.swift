@@ -145,6 +145,12 @@ final class VideoPlayback: ObservableObject {
         if abs(clock.time - clamped) > 0.001 { clock.time = clamped }
     }
 
+    /// Momento do quadro na tela ou, durante uma busca, do quadro que está para aparecer.
+    var frameTime: CMTime {
+        guard let player, !seeking else { return CMTime(seconds: clock.time, preferredTimescale: 600) }
+        return player.currentTime()
+    }
+
     // MARK: Ações
 
     func togglePlay() {

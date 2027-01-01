@@ -95,6 +95,7 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
 
     func applicationWillTerminate(_ notification: Notification) {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        for viewer in viewers.values { viewer.model.finishRotations() }
     }
 
     private func viewer(for window: NSWindow?) -> ViewerWindowController? {
@@ -105,6 +106,9 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
         viewer(for: NSApp.keyWindow) ?? viewer(for: NSApp.mainWindow)
             ?? NSApp.orderedWindows.lazy.compactMap { self.viewer(for: $0) }.first
     }
+
+    /// Comandos que alteram o arquivo só valem para a janela em uso, e não para a que está atrás de um layout.
+    private var keyWindowIsViewer: Bool { viewer(for: NSApp.keyWindow) != nil }
 
     private func makeViewer(relativeTo source: ViewerWindowController?) -> ViewerWindowController {
         let viewer = ViewerWindowController()
@@ -257,6 +261,7 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
         item("Imprimir…", #selector(printDocument), "p", in: file)
         item("Mostrar no Finder", #selector(reveal), "r", modifiers: [.command, .shift], in: file)
         item("Atualizar pasta", #selector(refresh), "r", in: file)
+        item("Mover para o Lixo", #selector(moveToTrash), "\u{8}", in: file)
         file.addItem(.separator())
         file.addItem(withTitle: "Fechar janela", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
 
@@ -377,12 +382,18 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
             let all = item.action == #selector(rotateAllLeft) || item.action == #selector(rotateAllRight)
             let side = left ? "à esquerda" : "à direita"
             item.title = !pdf ? "Girar \(side)" : all ? "Girar todas as páginas \(side)" : "Girar página \(side)"
-            return model?.canRotate == true
+            return model?.canRotate == true && (pdf || keyWindowIsViewer)
+        case #selector(moveToTrash):
+            // Com o cursor num campo de texto, ⌘⌫ apaga o texto, não o arquivo.
+            let typing = NSApp.currentEvent?.type == .keyDown && NSApp.keyWindow?.firstResponder is NSTextView
+            return keyWindowIsViewer && !typing && model?.canTrash == true
         case #selector(saveCopy):
-            item.title = model?.current?.kind == .pdf ? "Exportar página como imagem…" : "Salvar cópia…"
+            item.title = ViewerModel.saveCopyTitle(for: model?.current?.kind)
             return model?.canSaveCopy == true
         case #selector(savePDF):
-            return model?.canSavePDF == true
+            // No recorte, Salvar troca o original, como nos editores de imagem.
+            item.title = model?.cropMode == true ? "Substituir original pelo recorte…" : "Salvar"
+            return model?.canSavePDF == true || (model?.canReplaceOriginal == true && keyWindowIsViewer)
         case #selector(savePDFCopy):
             return model?.canSavePDFCopy == true
         case #selector(discardPDFEdits):
@@ -599,7 +610,10 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
         if let model = activeViewer?.model, let current = model.current { model.openInNewWindow(current.url) }
     }
     @objc private func saveCopy() { activeViewer?.model.saveCopy() }
-    @objc private func savePDF() { activeViewer?.model.savePDF() }
+    @objc private func savePDF() {
+        guard let model = activeViewer?.model else { return }
+        if model.cropMode { model.replaceOriginal() } else { model.savePDF() }
+    }
     @objc private func savePDFCopy() { activeViewer?.model.savePDFCopy() }
     @objc private func discardPDFEdits() { activeViewer?.model.discardPDFEdits() }
     @objc private func markSelection(_ sender: NSMenuItem) {
@@ -625,6 +639,7 @@ final class MeridianApplication: NSObject, NSApplicationDelegate, NSMenuItemVali
         viewer.window?.makeFirstResponder(nil)
         if viewer.model.cropMode { viewer.model.stopCrop() } else { viewer.model.startCrop() }
     }
+    @objc private func moveToTrash() { activeViewer?.model.moveToTrash() }
     @objc private func rotateLeft() { activeViewer?.model.rotate(-1) }
     @objc private func rotateRight() { activeViewer?.model.rotate(1) }
     @objc private func rotateAllLeft() { activeViewer?.model.rotateAll(-1) }

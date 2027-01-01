@@ -8,6 +8,8 @@ struct VideoPlayerSurface: NSViewRepresentable {
     let onReadyChange: (Bool) -> Void
     let onClick: () -> Void
     let onDoubleClick: (NSWindow) -> Void
+    /// `nil` enquanto não há quadro para salvar.
+    let onSaveFrame: (() -> Void)?
     let onWindowClose: () -> Void
 
     func makeNSView(context: Context) -> SurfaceView {
@@ -27,6 +29,7 @@ struct VideoPlayerSurface: NSViewRepresentable {
         view.onReadyChange = onReadyChange
         view.onClick = onClick
         view.onDoubleClick = onDoubleClick
+        view.onSaveFrame = onSaveFrame
         view.onWindowClose = onWindowClose
         if view.player !== player { view.player = player }
     }
@@ -40,6 +43,7 @@ struct VideoPlayerSurface: NSViewRepresentable {
         var onReadyChange: ((Bool) -> Void)?
         var onClick: (() -> Void)?
         var onDoubleClick: ((NSWindow) -> Void)?
+        var onSaveFrame: (() -> Void)?
         var onWindowClose: (() -> Void)?
         private var closeObserver: NSObjectProtocol?
         private var readinessTimer: Timer?
@@ -97,6 +101,15 @@ struct VideoPlayerSurface: NSViewRepresentable {
             default: break
             }
         }
+
+        override func rightMouseDown(with event: NSEvent) {
+            guard onSaveFrame != nil else { return }
+            let menu = NSMenu()
+            menu.addItem(withTitle: "Salvar quadro como imagem…", action: #selector(saveFrame), keyEquivalent: "").target = self
+            NSMenu.popUpContextMenu(menu, with: event, for: self)
+        }
+
+        @objc private func saveFrame() { onSaveFrame?() }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()

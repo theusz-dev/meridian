@@ -19,6 +19,8 @@ struct ViewerView: View {
     /// O PDF atual terminou de abrir. Só serve para redesenhar os controles que dependem dele (girar, imprimir),
     /// já que o estado do PDF fica num objeto à parte.
     @State private var pdfReady = false
+    /// O mesmo para o vídeo: verdadeiro quando há um quadro para salvar.
+    @State private var videoReady = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let edge: CGFloat = 14
@@ -35,7 +37,7 @@ struct ViewerView: View {
     private var canRotate: Bool { _ = pdfReady; return model.canRotate }
     private var rotatesPDFPages: Bool { _ = pdfReady; return model.canRotatePDFPages }
     private var canPrint: Bool { _ = pdfReady; return model.canPrint }
-    private var canSaveCopy: Bool { _ = pdfReady; return model.canSaveCopy }
+    private var canSaveCopy: Bool { _ = (pdfReady, videoReady); return model.canSaveCopy }
 
     private var chromePinned: Bool {
         if model.isReading { return enteringPage }
@@ -77,7 +79,8 @@ struct ViewerView: View {
         .onChange(of: model.current?.url) { _, _ in showingInfo = false }
         .onReceive(model.pdf.$isEnteringPage) { enteringPage = $0 }
         .onReceive(model.pdf.$state) { pdfReady = $0.pageCount > 0 }
-        .task(id: model.current?.url) {
+        .onReceive(model.video.$duration) { videoReady = $0 > 0 }
+        .task(id: model.current) {
             // A página branca de um PDF deixaria o fundo claro demais; ele fica só com a cor do tema.
             guard let entry = model.current, entry.kind != .pdf else { ambient = nil; return }
             let thumbnail = await ImageCache.shared.thumbnail(for: entry)
@@ -106,8 +109,7 @@ struct ViewerView: View {
                     Image(decorative: ambient, scale: 1)
                         .resizable()
                         .scaledToFill()
-                        .rotationEffect(.degrees(Double(model.turns) * -90))
-                        .scaleEffect(model.turns.isMultiple(of: 2) ? 1.15 : 1.7)
+                        .scaleEffect(1.15)
                         .blur(radius: 46, opaque: true)
                         .opacity(0.56)
                         .id(ObjectIdentifier(ambient))
@@ -238,7 +240,7 @@ struct ViewerView: View {
                     .padding(.horizontal, 13)
                     .padding(.vertical, 8)
                     .glass(in: Capsule())
-                    .padding(.bottom, stripSpace)
+                    .padding(.bottom, model.cropMode ? cropIslandSpace : stripSpace)
                     .padding(.leading, dockInset)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .allowsHitTesting(false)
@@ -322,6 +324,10 @@ struct ViewerView: View {
             }
             ToolIcon("crop", label: "Recortar (⌘K)", action: model.startCrop)
                 .disabled(!model.canCrop)
+            if !compact {
+                ToolIcon("trash", label: "Mover para o Lixo (⌘⌫)") { model.moveToTrash() }
+                    .disabled(!model.canTrash)
+            }
             if !compact, let current = model.current {
                 ToolIcon("rectangle.split.2x1", label: "Abrir em outra janela para comparar (⇧⌘N)") {
                     model.openInNewWindow(current.url)
@@ -360,7 +366,7 @@ struct ViewerView: View {
             }
             Button(rotatesPDFPages ? "Girar página à direita" : "Girar à direita") { model.rotate(1) }
                 .disabled(!canRotate)
-            Button(model.current?.kind == .pdf ? "Exportar página como imagem…" : "Salvar cópia…", action: model.saveCopy)
+            Button(ViewerModel.saveCopyTitle(for: model.current?.kind), action: model.saveCopy)
                 .disabled(!canSaveCopy)
             if model.current?.kind == .pdf {
                 Button("Imprimir…", action: model.pdf.printDocument)
@@ -368,6 +374,9 @@ struct ViewerView: View {
             }
             Button("Mostrar no Finder", action: model.reveal)
                 .disabled(model.folder == nil)
+            Divider()
+            Button("Mover para o Lixo") { model.moveToTrash() }
+                .disabled(!model.canTrash)
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 14, weight: .regular))
@@ -418,8 +427,8 @@ struct ViewerView: View {
         return HStack(spacing: 4) {
             ToolIcon("xmark", label: "Cancelar recorte (Esc)", action: model.stopCrop)
             islandSeparator
-            if width < 600 { cropRatioMenu } else { cropRatioButtons }
-            if width >= 480 {
+            if width < 680 { cropRatioMenu } else { cropRatioButtons }
+            if width >= 560 {
                 Text("\(Int(crop.width)) × \(Int(crop.height))")
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.62))
@@ -428,19 +437,44 @@ struct ViewerView: View {
                     .padding(.horizontal, 6)
             }
             islandSeparator
+            // Na janela mais estreita, o giro fica só nos atalhos e no menu Editar.
+            if width >= 400 {
+                ToolIcon("rotate.left", label: "Girar à esquerda (⌘L)") { model.rotate(-1) }
+                    .disabled(!model.canRotate)
+                if width >= 460 {
+                    ToolIcon("rotate.right", label: "Girar à direita (⇧⌘L)") { model.rotate(1) }
+                        .disabled(!model.canRotate)
+                }
+                islandSeparator
+            }
             ToolIcon("arrow.counterclockwise", label: "Redefinir recorte", action: model.resetCrop)
+            if width >= 800 {
+                Button("Substituir original", action: model.replaceOriginal)
+                    .buttonStyle(QuietButton())
+                    .fixedSize()
+                    .disabled(!model.canReplaceOriginal)
+                    .help(replaceHelp)
+            } else {
+                ToolIcon("square.and.arrow.down", label: replaceHelp, action: model.replaceOriginal)
+                    .disabled(!model.canReplaceOriginal)
+            }
             Button(action: model.saveCopy) {
-                Label(model.saving ? "Salvando…" : "Salvar cópia", systemImage: "checkmark")
+                Label(model.saving ? "Salvando…" : width >= 400 ? "Salvar cópia" : "Cópia", systemImage: "checkmark")
             }
             .buttonStyle(AccentButton())
             .fixedSize()
             .disabled(model.saving || crop.isEmpty)
-            .help("Salvar o recorte como uma cópia")
+            .help("Salvar o recorte como uma cópia (⇧⌘S)")
         }
         .padding(5)
         .glass(in: Capsule())
         .fixedSize()
         .onHover { hoveringChrome = $0 }
+    }
+
+    private var replaceHelp: String {
+        model.canReplaceOriginal || model.saving ? "Substituir o original pelo recorte (⌘S)"
+            : "Este formato não pode ser substituído; use Salvar cópia"
     }
 
     private var islandSeparator: some View {
@@ -729,6 +763,9 @@ private struct FilmStrip: View {
                         .contextMenu {
                             Button("Abrir em nova janela") { model.openInNewWindow(entry.url) }
                             Button("Abrir em nova aba") { model.openInNewTab(entry.url) }
+                            Divider()
+                            Button("Mover para o Lixo") { model.moveToTrash(entry) }
+                                .disabled(!model.canTrash)
                         }
                         .id(entry.url)
                     }
@@ -1005,6 +1042,9 @@ private struct FolderSidebar: View {
                             .contextMenu {
                                 Button("Abrir em nova janela") { model.openInNewWindow(entry.url) }
                                 Button("Abrir em nova aba") { model.openInNewTab(entry.url) }
+                                Divider()
+                                Button("Mover para o Lixo") { model.moveToTrash(entry) }
+                                    .disabled(!model.canTrash)
                             }
                             .id(entry.url)
                         }

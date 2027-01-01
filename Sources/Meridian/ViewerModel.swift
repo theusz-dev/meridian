@@ -1,4 +1,5 @@
 import AppKit
+import CoreMedia
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -121,9 +122,13 @@ final class ViewerModel: ObservableObject {
     var canRotate: Bool { (capabilities?.rotate == true && !saving) || canRotatePDFPages }
     /// Num PDF, o giro vale para as páginas e só na tela.
     var canRotatePDFPages: Bool { current?.kind == .pdf && pdf.isReady }
+    /// Com a pasta ainda sendo lida, a lista que chega em seguida traria o arquivo de volta.
+    var canTrash: Bool { current != nil && !cropMode && !saving && !opening }
     var canCrop: Bool { capabilities?.crop == true && !saving }
     /// Num PDF, Salvar cópia exporta a página atual como imagem.
-    var canSaveCopy: Bool { (capabilities?.saveCopy == true && !saving) || canExportPDFPage }
+    var canSaveCopy: Bool { (capabilities?.saveCopy == true && !saving) || canExportPDFPage || canSaveVideoFrame }
+    /// Num vídeo, Salvar cópia salva o quadro que está na tela.
+    var canSaveVideoFrame: Bool { current?.kind == .video && video.url == current?.url && video.isLoaded && !saving }
     /// A página só sai como imagem se o PDF permitir copiar o conteúdo, como a impressão respeita a permissão de imprimir.
     var canExportPDFPage: Bool { current?.kind == .pdf && pdf.isReady && pdf.details?.allowsCopying == true && !saving }
     var canFitWindow: Bool { capabilities?.fitWindow == true && !cropMode }
@@ -143,6 +148,13 @@ final class ViewerModel: ObservableObject {
     init() {
         editsObserver = NotificationCenter.default.addObserver(forName: PDFEdits.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshEdited() }
+        }
+        filesObserver = NotificationCenter.default.addObserver(forName: PhotoFiles.didChange, object: nil, queue: .main) { [weak self] note in
+            MainActor.assumeIsolated {
+                guard let self, let url = note.object as? URL, note.userInfo?["sender"] as? ObjectIdentifier != ObjectIdentifier(self),
+                      self.entries.contains(where: { $0.url == url }) else { return }
+                Task { await self.reloadFile(url) }
+            }
         }
     }
 
@@ -252,7 +264,17 @@ final class ViewerModel: ObservableObject {
     var canFilterFiles: Bool { folder != nil && !cropMode }
 
     private var positions: [URL: Int] = [:]
+    /// Giro na tela em relação ao arquivo: o que ainda não foi gravado, ou não pode ser.
     private var rotations: [URL: Int] = [:]
+    /// Parte de `rotations` já entregue para gravação; sai das duas quando a foto regravada entra na tela.
+    private var savingRotations: [URL: Int] = [:]
+    /// Arquivos que não aceitam o giro gravado; neles o giro vale só na tela.
+    private var screenOnlyRotations: Set<URL> = []
+    private var rotationTask: Task<Void, Never>?
+    private var filesObserver: NSObjectProtocol?
+    private var watchTask: Task<Void, Never>?
+    /// Muda a cada troca da lista, para descartar uma leitura da pasta que começou antes dela.
+    private var listingVersion = 0
     private var folderTask: Task<Void, Never>?
     private var previewTask: Task<Void, Never>?
     private var detailTask: Task<Void, Never>?
@@ -396,7 +418,13 @@ final class ViewerModel: ObservableObject {
     }
 
     private func replaceListing(folder: URL, entries: [MediaEntry], clearFilter: Bool) {
-        if self.folder != folder { rotations.removeAll() }
+        if self.folder != folder {
+            saveRotations()
+            rotations.removeAll()
+            screenOnlyRotations.removeAll()
+            watch(folder)
+        }
+        listingVersion += 1
         self.folder = folder
         self.entries = entries
         let kinds = Set(entries.map(\.kind))
@@ -415,6 +443,90 @@ final class ViewerModel: ObservableObject {
 
     func refresh() {
         if let folder { open(folder, refreshing: true) }
+    }
+
+    // MARK: Mudanças na pasta
+
+    /// Acompanha a pasta: arquivos novos, alterados, renomeados ou apagados por outros apps entram na lista sozinhos.
+    private func watch(_ folder: URL) {
+        watchTask?.cancel()
+        watchTask = Task { [weak self] in
+            for await _ in FolderWatcher.changes(in: folder) {
+                while !Task.isCancelled, await self?.updateListing() == false {
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
+                if Task.isCancelled { return }
+            }
+        }
+    }
+
+    /// Mexer na lista agora atrapalharia um recorte, um painel aberto ou uma gravação.
+    private var isListingBusy: Bool {
+        opening || cropMode || saving || hostWindow?.attachedSheet != nil || !savingRotations.isEmpty || !unsavedRotations.isEmpty
+    }
+
+    /// Compara a pasta com a lista e aplica as diferenças, sem tirar da tela o arquivo atual. Devolve `false` se for
+    /// preciso tentar de novo.
+    private func updateListing() async -> Bool {
+        guard let folder else { return true }
+        guard !isListingBusy else { return false }
+        let version = listingVersion
+        let known = entries
+        // A pasta pode ter sido apagada ou o disco, ejetado: a lista fica como está.
+        guard let found = await Task.detached(priority: .utility, operation: { () -> [MediaEntry]? in
+            guard let found = try? ImageLibrary.read(folder).entries else { return nil }
+            // Arquivos abertos por nome, ocultos ou de extensão desconhecida, não aparecem na leitura da pasta.
+            let names = Set(found.map(\.url))
+            let extra = known.filter { !names.contains($0.url) && FileManager.default.fileExists(atPath: $0.url.path) }
+            return extra.isEmpty ? found : (found + extra).sorted(by: ImageLibrary.naturalOrder)
+        }).value else { return true }
+        guard version == listingVersion, !isListingBusy else { return false }
+        guard found != entries else { return true }
+
+        var replacement: PresentedImage?
+        if let current, let fresh = found.first(where: { $0.url == current.url }) {
+            if fresh != current {
+                let size = presented.map { max($0.preview.image.width, $0.preview.image.height) } ?? 0
+                let preview = await ImageCache.shared.detail(for: fresh, maxPixel: max(size, ImageCache.previewLimit))
+                guard version == listingVersion, !isListingBusy, self.current == current else { return false }
+                replacement = preview.map { PresentedImage(entry: fresh, preview: $0) }
+            }
+        } else if let current {
+            // Muitos programas apagam o arquivo e o criam de novo ao salvar; espera um pouco antes de sair dele.
+            try? await Task.sleep(for: .milliseconds(600))
+            guard version == listingVersion, !isListingBusy, self.current == current,
+                  !FileManager.default.fileExists(atPath: current.url.path) else { return false }
+        }
+
+        let neighbor = currentNeighbor(in: found)
+        if let replacement { show(replacement) }
+        replaceListing(folder: folder, entries: found, clearFilter: false)
+        if current == nil || !found.contains(where: { $0.url == current?.url }) {
+            select(neighbor.flatMap { positions[$0] }.map { visibleEntries[$0] } ?? visibleEntries.first)
+        } else {
+            prefetchNeighbors()
+        }
+        return true
+    }
+
+    /// O arquivo visível mais próximo do atual, primeiro para a frente e depois para trás, que continua em `found`.
+    private func currentNeighbor(in found: [MediaEntry]) -> URL? {
+        guard let currentIndex else { return nil }
+        let remaining = Set(found.map(\.url))
+        let following = visibleEntries[(currentIndex + 1)...].first { remaining.contains($0.url) }
+        return (following ?? visibleEntries[..<currentIndex].last { remaining.contains($0.url) })?.url
+    }
+
+    /// Põe na tela uma versão nova do arquivo atual, sem recomeçar a visualização.
+    private func show(_ replacement: PresentedImage) {
+        detailTask?.cancel()
+        previewTask?.cancel()
+        detailLimit = max(replacement.preview.image.width, replacement.preview.image.height)
+        pendingDetailLimit = 0
+        previewFailed = false
+        current = replacement.entry
+        presented = replacement
+        turns = rotations[replacement.entry.url] ?? 0
     }
 
     private func applyFilter(selectImage: Bool = true) {
@@ -539,6 +651,7 @@ final class ViewerModel: ObservableObject {
 
     func select(_ entry: MediaEntry?, force: Bool = false) {
         guard force || current != entry else { return }
+        if current?.url != entry?.url { saveRotations() }
         stopCrop()
         if entry == nil { setReading(false) }
         if entry?.kind != .pdf { pdfSearch.close(returnFocus: false) }
@@ -633,7 +746,7 @@ final class ViewerModel: ObservableObject {
             pdf.rotate(by: delta)
             return
         }
-        guard canRotate, let current else { return }
+        guard canRotate, let current, hostWindow?.attachedSheet == nil else { return }
         turns = (turns + delta + 4) % 4
         rotations[current.url] = turns
         if cropMode {
@@ -641,6 +754,149 @@ final class ViewerModel: ObservableObject {
             setRatio(cropRatio)
         }
         changeCamera(.fit)
+        scheduleRotationSave()
+    }
+
+    /// Espera os cliques seguidos terminarem para gravar o giro uma vez só.
+    private func scheduleRotationSave() {
+        rotationTask?.cancel()
+        rotationTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            // A lista da pasta, se ainda estiver sendo lida, chegaria depois com os dados do arquivo antigo.
+            while !Task.isCancelled, self?.opening == true { try? await Task.sleep(for: .milliseconds(50)) }
+            if !Task.isCancelled { self?.saveRotations() }
+        }
+    }
+
+    /// Giros que ainda não foram gravados nem entregues para gravação.
+    private var unsavedRotations: [URL: Int] {
+        rotations.filter { url, turns in turns != 0 && savingRotations[url] == nil && !screenOnlyRotations.contains(url) }
+    }
+
+    private func saveRotations() {
+        rotationTask?.cancel()
+        for (url, turns) in unsavedRotations {
+            savingRotations[url] = turns
+            PhotoFiles.rotate(url, turns: turns) { result in
+                Task { await self.rotationSaved(url, turns: turns, result: result) }
+            }
+        }
+    }
+
+    private func rotationSaved(_ url: URL, turns saved: Int, result: Result<Void, Error>) async {
+        switch result {
+        case .success:
+            announceChange(url)
+            await reloadFile(url, savedTurns: saved)
+            savingRotations[url] = nil
+            // Mais cliques chegaram durante a gravação.
+            if unsavedRotations[url] != nil { scheduleRotationSave() }
+        case let .failure(error):
+            savingRotations[url] = nil
+            guard rotations[url] != nil else { return }
+            screenOnlyRotations.insert(url)
+            guard current?.url == url else { return }
+            let reason = error as? PhotoFiles.RewriteError ?? .failed
+            showNotice("Giro só na tela: \(reason.localizedDescription)", symbol: "exclamationmark.triangle")
+        }
+    }
+
+    /// Grava na hora os giros pendentes, antes de a janela fechar ou o app encerrar.
+    func finishRotations() {
+        rotationTask?.cancel()
+        for (url, total) in rotations where !screenOnlyRotations.contains(url) {
+            let turns = (total - (savingRotations[url] ?? 0) + 4) % 4
+            if turns != 0 {
+                PhotoFiles.rotateNow(url, turns: turns)
+                announceChange(url)
+            }
+        }
+        rotations.removeAll()
+        PhotoFiles.waitForPendingChanges()
+    }
+
+    private func announceChange(_ url: URL) {
+        NotificationCenter.default.post(name: PhotoFiles.didChange, object: url, userInfo: ["sender": ObjectIdentifier(self)])
+    }
+
+    /// Troca o arquivo da lista pela versão do disco, ou o retira se ele não existe mais. A foto regravada entra na
+    /// tela junto com o desconto do giro que ela já traz, para nada se mexer.
+    private func reloadFile(_ url: URL, savedTurns: Int = 0) async {
+        guard let fresh = await Task.detached(priority: .userInitiated, operation: { ImageLibrary.inspectFile(url) }).value else {
+            removeFile(url)
+            return
+        }
+        var preview: ImagePreview?
+        if current?.url == url, fresh.kind == .image {
+            let size = presented.map { max($0.preview.image.width, $0.preview.image.height) } ?? 0
+            preview = await ImageCache.shared.detail(for: fresh, maxPixel: max(size, ImageCache.previewLimit))
+        }
+        if let total = rotations[url] { rotations[url] = (total - savedTurns + 4) % 4 }
+        guard let folder, entries.contains(where: { $0.url == url }) else { return }
+        let isCurrent = current?.url == url
+        if isCurrent, let preview {
+            show(PresentedImage(entry: fresh, preview: preview))
+        }
+        replaceListing(folder: folder, entries: entries.map { $0.url == url ? fresh : $0 }, clearFilter: false)
+        // Sem a imagem pronta (a pessoa voltou a este arquivo nesse meio-tempo), carrega pelo caminho normal.
+        if isCurrent, preview == nil { select(fresh, force: true) }
+    }
+
+    /// Move o arquivo para o Lixo, de onde pode ser recuperado, e mostra o seguinte.
+    func moveToTrash(_ entry: MediaEntry? = nil) {
+        guard canTrash, let entry = entry ?? current, let window = hostWindow, window.attachedSheet == nil else { return }
+        if entry.kind == .pdf, entry == current { pdf.syncForms() }
+        let losesEdits = entry.kind == .pdf && PDFEdits.isEdited(entry.url)
+        guard losesEdits || !UserDefaults.standard.bool(forKey: Self.trashWithoutAskingKey) else {
+            trash(entry)
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "Mover “\(entry.name)” para o Lixo?"
+        alert.informativeText = losesEdits
+            ? "As alterações não salvas neste PDF serão perdidas. O arquivo pode ser recuperado no Lixo."
+            : "Você pode recuperar o arquivo no Lixo."
+        alert.addButton(withTitle: "Mover para o Lixo")
+        alert.addButton(withTitle: "Cancelar")
+        if !losesEdits {
+            alert.showsSuppressionButton = true
+            alert.suppressionButton?.title = "Não perguntar novamente"
+        }
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            if alert.suppressionButton?.state == .on { UserDefaults.standard.set(true, forKey: Self.trashWithoutAskingKey) }
+            self?.trash(entry)
+        }
+    }
+
+    private static let trashWithoutAskingKey = "TrashWithoutAsking"
+
+    private func trash(_ entry: MediaEntry) {
+        let url = entry.url
+        Task {
+            switch await PhotoFiles.moveToTrash(url) {
+            case .success:
+                rotations[url] = nil
+                PDFEdits.discard(url, reload: false)
+                removeFile(url)
+                showNotice("Movido para o Lixo: \(entry.name)", symbol: "trash")
+                announceChange(url)
+            case let .failure(error):
+                showAlert(title: "Não foi possível mover “\(entry.name)” para o Lixo", message: error.localizedDescription)
+            }
+        }
+    }
+
+    /// Retira o arquivo da lista. Se era o atual, passa ao seguinte ou, no fim da lista, ao anterior.
+    private func removeFile(_ url: URL) {
+        guard let folder else { return }
+        let index = positions[url]
+        let neighbor = index.flatMap { index in
+            [index + 1, index - 1].first { visibleEntries.indices.contains($0) }.map { visibleEntries[$0].url }
+        }
+        replaceListing(folder: folder, entries: entries.filter { $0.url != url }, clearFilter: false)
+        guard current?.url == url else { return }
+        select(neighbor.flatMap { positions[$0] }.map { visibleEntries[$0] } ?? visibleEntries.first)
     }
 
     /// Gira todas as páginas de um PDF; numa foto, gira a foto.
@@ -686,11 +942,15 @@ final class ViewerModel: ObservableObject {
             exportPDFPage()
             return
         }
+        if current?.kind == .video {
+            saveVideoFrame()
+            return
+        }
         guard let current, canSaveCopy, let window = hostWindow,
               window.attachedSheet == nil else { return }
         let rect = cropMode ? cropRect : CropGeometry.full
         let ratio: CropRatio = cropMode ? cropRatio : .free
-        let turns = turns
+        saveRotations()
         let panel = NSSavePanel()
         panel.title = cropMode ? "Salvar recorte" : "Salvar cópia"
         panel.prompt = "Salvar cópia"
@@ -700,25 +960,16 @@ final class ViewerModel: ObservableObject {
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
 
-        let accessory = NSStackView()
-        accessory.orientation = .horizontal
-        accessory.spacing = 8
-        accessory.edgeInsets = NSEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)
-        accessory.addArrangedSubview(NSTextField(labelWithString: "Formato"))
-        let picker = NSPopUpButton()
-        picker.addItems(withTitles: CopyFormat.allCases.map(\.rawValue))
-        accessory.addArrangedSubview(picker)
-        let formatController = SaveFormatController(panel: panel, picker: picker)
-        picker.target = formatController
-        picker.action = #selector(SaveFormatController.changeFormat)
-        formatController.changeFormat()
-        panel.accessoryView = accessory
+        let formatController = addFormatPicker(to: panel)
 
         panel.beginSheetModal(for: window) { [weak self, formatController] result in
             guard result == .OK, let self, let destination = panel.url else { return }
             let format = formatController.format
             self.saving = true
             Task {
+                // Um giro em gravação já pode estar no arquivo; espera para não o aplicar duas vezes.
+                while self.savingRotations[current.url] != nil { try? await Task.sleep(for: .milliseconds(20)) }
+                let turns = self.rotations[current.url] ?? 0
                 let result = await Task.detached(priority: .userInitiated) {
                     Result { try ImageLibrary.writeCopy(source: current.url, destination: destination, turns: turns,
                                                        rect: rect, ratio: ratio, format: format) }
@@ -727,13 +978,139 @@ final class ViewerModel: ObservableObject {
                 guard self.hostWindow != nil else { return }
                 switch result {
                 case .success:
-                    if self.current == current { self.stopCrop() }
-                    self.showNotice("Cópia salva")
+                    if self.current?.url == current.url { self.stopCrop() }
+                    self.showNotice("Cópia salva: \(destination.lastPathComponent)")
                     self.refresh()
                 case let .failure(error):
                     self.showAlert(title: "Não foi possível salvar", message: error.localizedDescription)
                 }
             }
+        }
+    }
+
+    /// O recorte pode substituir a foto original, se o formato dela puder ser regravado.
+    var canReplaceOriginal: Bool {
+        guard cropMode, !saving, !cropPixels.isEmpty, let current, let preview else { return false }
+        return PhotoFiles.canRewrite(current, preview: preview)
+    }
+
+    /// Grava o recorte por cima do arquivo original, depois de confirmar.
+    func replaceOriginal() {
+        guard canReplaceOriginal, let current, let window = hostWindow, window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "Substituir “\(current.name)” pelo recorte?"
+        alert.informativeText = "O que ficou fora do recorte será apagado do arquivo. Não é possível desfazer. Para manter o original, use Salvar cópia."
+        alert.addButton(withTitle: "Substituir").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancelar")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn, let self else { return }
+            Task { await self.writeCropOverOriginal() }
+        }
+    }
+
+    private func writeCropOverOriginal() async {
+        guard canReplaceOriginal, let current else { return }
+        let url = current.url, rect = cropRect, ratio = cropRatio
+        saving = true
+        saveRotations()
+        // Um giro em gravação já pode estar no arquivo; espera para não o aplicar duas vezes.
+        while savingRotations[url] != nil { try? await Task.sleep(for: .milliseconds(20)) }
+        let turns = rotations[url] ?? 0
+        let result = await PhotoFiles.crop(url, turns: turns, rect: rect, ratio: ratio)
+        switch result {
+        case .success:
+            announceChange(url)
+            await reloadFile(url, savedTurns: turns)
+            if self.current?.url == url {
+                stopCrop()
+                changeCamera(.fit)
+            }
+            showNotice("Recorte salvo: \(current.name)")
+        case let .failure(error):
+            let reason = (error as? PhotoFiles.RewriteError)?.localizedDescription
+            showAlert(title: "Não foi possível substituir “\(current.name)”",
+                      message: reason.map { "\($0.prefix(1).uppercased())\($0.dropFirst()). Use Salvar cópia." } ?? error.localizedDescription)
+        }
+        saving = false
+    }
+
+    private func addFormatPicker(to panel: NSSavePanel, selected: CopyFormat = .png) -> SaveFormatController {
+        let accessory = NSStackView()
+        accessory.orientation = .horizontal
+        accessory.spacing = 8
+        accessory.edgeInsets = NSEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)
+        accessory.addArrangedSubview(NSTextField(labelWithString: "Formato"))
+        let picker = NSPopUpButton()
+        picker.addItems(withTitles: CopyFormat.allCases.map(\.rawValue))
+        picker.selectItem(withTitle: selected.rawValue)
+        accessory.addArrangedSubview(picker)
+        let controller = SaveFormatController(panel: panel, picker: picker)
+        picker.target = controller
+        picker.action = #selector(SaveFormatController.changeFormat)
+        controller.changeFormat()
+        panel.accessoryView = accessory
+        return controller
+    }
+
+    /// Nome do comando ⇧⌘S para cada tipo de arquivo.
+    static func saveCopyTitle(for kind: MediaKind?) -> String {
+        switch kind {
+        case .pdf: "Exportar página como imagem…"
+        case .video: "Salvar quadro como imagem…"
+        default: "Salvar cópia…"
+        }
+    }
+
+    private static let videoFrameFormatKey = "VideoFrameFormat"
+
+    /// Pede onde salvar o quadro que está na tela. O vídeo pausa enquanto o painel está aberto e depois continua.
+    func saveVideoFrame() {
+        guard let current, canSaveVideoFrame, let window = hostWindow, window.attachedSheet == nil else { return }
+        let wasPlaying = video.isPlaying
+        if wasPlaying { video.togglePlay() }
+        let time = video.frameTime
+        let panel = NSSavePanel()
+        panel.title = "Salvar quadro como imagem"
+        panel.prompt = "Salvar"
+        panel.directoryURL = current.url.deletingLastPathComponent()
+        let stem = current.url.deletingPathExtension().lastPathComponent
+        panel.nameFieldStringValue = "\(stem) – quadro \(VideoFrameExport.timeLabel(time)).png"
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        let saved = UserDefaults.standard.string(forKey: Self.videoFrameFormatKey).flatMap(CopyFormat.init(rawValue:))
+        let formatController = addFormatPicker(to: panel, selected: saved ?? .png)
+        panel.beginSheetModal(for: window) { [weak self, formatController] result in
+            guard let self else { return }
+            if wasPlaying, self.video.url == current.url, !self.video.isPlaying { self.video.togglePlay() }
+            guard result == .OK, let destination = panel.url else { return }
+            let format = formatController.format
+            UserDefaults.standard.set(format.rawValue, forKey: Self.videoFrameFormatKey)
+            Task { await self.writeVideoFrame(of: current, at: time, format: format, to: destination) }
+        }
+    }
+
+    /// Lê o quadro do arquivo e o grava, fora da thread principal. Devolve se deu certo.
+    @discardableResult
+    func writeVideoFrame(of entry: MediaEntry, at time: CMTime, format: CopyFormat, to destination: URL) async -> Bool {
+        saving = true
+        let result = await Task.detached(priority: .userInitiated) { () -> Result<Void, Error> in
+            do {
+                try await VideoFrameExport.write(entry.url, at: time, format: format, to: destination)
+                return .success(())
+            } catch {
+                return .failure(error)
+            }
+        }.value
+        saving = false
+        guard hostWindow != nil else { return false }
+        switch result {
+        case .success:
+            showNotice("Quadro salvo: \(destination.lastPathComponent)")
+            refresh()
+            return true
+        case let .failure(error):
+            showAlert(title: "Não foi possível salvar o quadro", message: error.localizedDescription)
+            return false
         }
     }
 
@@ -893,8 +1270,10 @@ final class ViewerModel: ObservableObject {
     }
 
     func detachWindow() {
+        finishRotations()
         hostWindow = nil
         onOpenWindows = nil
+        watchTask?.cancel()
         folderTask?.cancel()
         previewTask?.cancel()
         detailTask?.cancel()
@@ -903,6 +1282,8 @@ final class ViewerModel: ObservableObject {
         mediaKeyHandler = nil
         if let editsObserver { NotificationCenter.default.removeObserver(editsObserver) }
         editsObserver = nil
+        if let filesObserver { NotificationCenter.default.removeObserver(filesObserver) }
+        filesObserver = nil
     }
 
     /// O PDF atual mudou no disco e foi aberto de novo.

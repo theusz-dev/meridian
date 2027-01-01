@@ -146,7 +146,7 @@ struct VideoStage: View {
     let isCurrent: Bool
 
     var body: some View {
-        VideoStageContent(playback: model.video, entry: entry, preview: preview)
+        VideoStageContent(playback: model.video, entry: entry, preview: preview, saveFrame: model.saveVideoFrame)
             .onAppear { if isCurrent { activate() } }
             .onChange(of: isCurrent) { _, current in current ? activate() : deactivate() }
             .onDisappear(perform: deactivate)
@@ -168,6 +168,7 @@ private struct VideoStageContent: View {
     @ObservedObject var playback: VideoPlayback
     let entry: MediaEntry
     let preview: ImagePreview
+    let saveFrame: () -> Void
     @State private var ready = false
 
     private var isActive: Bool { playback.url == entry.url }
@@ -189,6 +190,7 @@ private struct VideoStageContent: View {
                     if isActive { playback.togglePlay() }
                     window.toggleFullScreen(nil)
                 },
+                onSaveFrame: isActive && playback.isLoaded ? saveFrame : nil,
                 onWindowClose: { playback.close(entry.url) }
             )
             .aspectRatio(aspect, contentMode: .fit)
