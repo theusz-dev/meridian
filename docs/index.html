@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Meridian · Visualizador de fotos e vídeos para Mac</title>
-<meta name="description" content="Suas fotos e vídeos no Mac, do jeito que deveria ser. Um visualizador gratuito, rápido e silencioso para navegar pastas inteiras, comparar imagens lado a lado, assistir vídeos e recortar sem tocar no original.">
+<meta name="description" content="Suas fotos e vídeos no Mac, do jeito que deveria ser. Um visualizador gratuito, rápido e silencioso para navegar pastas inteiras, comparar imagens lado a lado, assistir vídeos, girar e recortar.">
 <meta property="og:title" content="Meridian · Visualizador de fotos e vídeos para Mac">
 <meta property="og:description" content="Suas fotos e vídeos no Mac, do jeito que deveria ser. Grátis e de código aberto, para macOS 14 ou mais recente.">
 <meta property="og:image" content="https://theusz-dev.github.io/meridian/assets/og.jpg">
@@ -479,7 +479,7 @@ footer .credits { margin-top: 18px; line-height: 1.8; max-width: 900px; }
   <div class="wrap">
     <div class="hero-copy">
       <h1>Suas fotos e vídeos no Mac,<br><em>do jeito que deveria ser.</em></h1>
-      <p class="lede">Um visualizador rápido e silencioso para navegar pastas inteiras, comparar imagens lado a lado, assistir vídeos e recortar sem tocar no original.</p>
+      <p class="lede">Um visualizador rápido e silencioso para navegar pastas inteiras, comparar imagens lado a lado, assistir vídeos, girar e recortar.</p>
       <div class="cta">
         <a class="btn primary" href="https://github.com/theusz-dev/meridian/releases/latest/download/Meridian-macOS.zip"><svg><use href="#i-down"/></svg>Baixar para macOS</a>
         <a class="btn ghost glass" href="https://github.com/theusz-dev/meridian"><svg><use href="#i-gh"/></svg>Ver no GitHub</a>
@@ -540,8 +540,8 @@ footer .credits { margin-top: 18px; line-height: 1.8; max-width: 900px; }
           <span class="bar"><i></i></span>
         </button>
         <button class="tstep" role="tab" id="t-recorte" aria-controls="stage" aria-selected="false">
-          <span class="n">04</span><h3>Gire e recorte uma cópia</h3>
-          <span class="more"><p>Escolha uma proporção, ajuste os cantos e salve em PNG ou JPEG, na resolução da foto. O Meridian sempre grava um arquivo novo. A foto original continua como estava.</p></span>
+          <span class="n">04</span><h3>Gire e recorte</h3>
+          <span class="more"><p>Escolha uma proporção, ajuste os cantos e salve uma cópia em PNG ou JPEG, na resolução da foto, ou substitua o original. O giro fica salvo na própria foto, sem perder qualidade.</p></span>
           <span class="bar"><i></i></span>
         </button>
       </div>
@@ -648,15 +648,15 @@ footer .credits { margin-top: 18px; line-height: 1.8; max-width: 900px; }
     <dl class="facts">
       <div class="fact reveal">
         <dt><svg><use href="#i-image"/></svg>Formatos</dt>
-        <dd><strong>Fotos, vídeos e PDFs</strong><span>JPG, PNG, HEIC, WebP, AVIF, TIFF, PSD e RAW de câmeras. GIFs e PNGs animados se movem. Vídeos MP4, MOV e M4V tocam com controles próprios e podem repetir sem parar. PDFs se leem como num leitor dedicado, com busca, sumário, modo leitura e apresentação, e aceitam destaques, notas e formulários preenchidos. WebM e MKV não são compatíveis.</span></dd>
+        <dd><strong>Fotos, vídeos e PDFs</strong><span>JPG, PNG, HEIC, WebP, AVIF, TIFF, PSD e RAW de câmeras. GIFs e PNGs animados se movem. Vídeos MP4, MOV e M4V tocam com controles próprios, podem repetir sem parar e deixam salvar qualquer quadro como imagem. PDFs se leem como num leitor dedicado, com busca, sumário, modo leitura e apresentação, e aceitam destaques, notas e formulários preenchidos. WebM e MKV não são compatíveis.</span></dd>
       </div>
       <div class="fact reveal">
         <dt><svg><use href="#i-copy"/></svg>Seus arquivos</dt>
-        <dd><strong>Nada muda sem você pedir</strong><span>Girar e recortar uma foto geram uma cópia nova, em PNG ou JPEG. Num PDF, as marcações só vão para o arquivo quando você salva, ou para uma cópia, se preferir. O Meridian não apaga, não move e não renomeia nada.</span></dd>
+        <dd><strong>Nada muda sem você pedir</strong><span>O recorte pode virar uma cópia nova ou, se você confirmar, substituir o original. O giro fica salvo na própria foto, sem perda de qualidade, em JPG, PNG, HEIC, TIFF e BMP; nos outros formatos, vale só na tela. Num PDF, as marcações só vão para o arquivo quando você salva, ou para uma cópia, se preferir. O que você exclui vai para o Lixo do Mac, de onde pode ser recuperado.</span></dd>
       </div>
       <div class="fact reveal">
         <dt><svg><use href="#i-bolt"/></svg>Velocidade</dt>
-        <dd><strong>A próxima foto já está pronta</strong><span>Enquanto você olha uma foto, o app já carrega a seguinte. Ao apertar a seta, ela aparece sem tela de carregamento.</span></dd>
+        <dd><strong>A próxima foto já está pronta</strong><span>Enquanto você olha uma foto, o app já carrega a seguinte. Ao apertar a seta, ela aparece sem tela de carregamento. Fotos novas na pasta entram na lista sozinhas.</span></dd>
       </div>
       <div class="fact reveal">
         <dt><svg><use href="#i-window"/></svg>Janela</dt>
@@ -672,7 +672,7 @@ footer .credits { margin-top: 18px; line-height: 1.8; max-width: 900px; }
       </div>
       <div class="fact reveal">
         <dt><svg><use href="#i-laptop"/></svg>Requisitos</dt>
-        <dd><strong>macOS 14 ou mais recente</strong><span>Funciona em Macs com Apple Silicon e Intel. O download tem 4,8 MB e a interface é em português.</span></dd>
+        <dd><strong>macOS 14 ou mais recente</strong><span>Funciona em Macs com Apple Silicon e Intel. O download tem 5 MB e a interface é em português.</span></dd>
       </div>
       <div class="fact reveal">
         <dt><svg><use href="#i-heart"/></svg>Preço</dt>

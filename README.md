@@ -13,7 +13,7 @@ Visualizador de fotos e vídeos nativo, rápido e minimalista para macOS.</p>
   <a href="https://github.com/theusz-dev/meridian/releases">Versões</a>
 </p>
 
-O Meridian abre suas fotos e vídeos na hora e sai do caminho. Navegue por pastas inteiras, compare imagens lado a lado em janelas independentes, amplie até o último pixel e recorte ou gire sem nunca alterar o arquivo original. GIFs e PNGs animados se movem, vídeos tocam com controles próprios e podem repetir sem parar, e PDFs se leem como num leitor dedicado, com busca, sumário, destaques, notas e formulários. Funciona no macOS 14 ou posterior, em Macs com Apple Silicon e Intel. Interface em português.
+O Meridian abre suas fotos e vídeos na hora e sai do caminho. Navegue por pastas inteiras, compare imagens lado a lado em janelas independentes, amplie até o último pixel, gire sem perder qualidade e recorte numa cópia ou no próprio arquivo. GIFs e PNGs animados se movem, vídeos tocam com controles próprios e podem repetir sem parar, qualquer quadro pode virar uma foto, e PDFs se leem como num leitor dedicado, com busca, sumário, destaques, notas e formulários. Funciona no macOS 14 ou posterior, em Macs com Apple Silicon e Intel. Interface em português.
 
 ## Instalar
 
@@ -58,6 +58,8 @@ No aviso, você pode optar por **Baixar e instalar atualizações futuras automa
 
 Abra uma pasta para navegar pelas fotos, vídeos e PDFs em ordem natural de nome. Você pode filtrar a lista pelo nome do arquivo. Quando a pasta tem mais de um tipo, botões **Todos · Fotos · Vídeos · PDFs** aparecem acima da lista, e as setas ← e → passam só pelos arquivos do tipo escolhido. Nas miniaturas, vídeos mostram ▶ e a duração, e PDFs mostram o número de páginas.
 
+A lista acompanha a pasta. Fotos que você adicionar, renomear ou apagar por outro app, como o Finder, aparecem ou saem dela em instantes, sem trocar o arquivo que está na tela. Num disco de rede, mudanças feitas por outro computador podem não ser percebidas; use **Arquivo › Atualizar pasta** (⌘R).
+
 Arraste um arquivo para uma janela do Meridian para abri-lo ali. Ao arrastar vários arquivos de uma vez, selecionar vários com ⌘O ou abrir uma seleção pelo Finder, cada arquivo abre em uma janela com navegação, zoom, rotação e recorte próprios. Uma janela vazia pode receber o primeiro arquivo. Para comparar fotos da mesma pasta, clique com o botão direito em uma miniatura e escolha **Abrir em nova janela**.
 
 Para manter vários arquivos na mesma janela, use abas: ⌘T abre uma aba vazia, e **Abrir em nova aba**, no clique com o botão direito numa miniatura ou em **Arquivo › Abrir arquivo atual em nova aba**, abre o arquivo numa aba ao lado. Cada aba tem a própria pasta, posição e barra lateral. Arraste uma aba para fora para separá-la, ou use **Janela › Combinar Todas as Janelas** para juntar as janelas abertas. Se o macOS estiver ajustado para preferir abas ao abrir documentos, os arquivos abertos pelo Finder também chegam em abas.
@@ -87,6 +89,8 @@ Cada quadro tem o próprio zoom: amplie com a pinça, a roda do mouse ou ⌘ com
 | Aumentar ou diminuir zoom | ⌘+ ou ⌘− |
 | Girar à esquerda ou à direita | ⌘L ou ⇧⌘L |
 | Recortar | ⌘K |
+| Com o recorte aberto, substituir o original ou salvar uma cópia | ⌘S ou ⇧⌘S |
+| Mover o arquivo atual para o Lixo | ⌘⌫ |
 | Cancelar recorte, sair do modo leitura ou ajustar a imagem à janela | Esc |
 | Mostrar ou ocultar a barra lateral, com a lista de arquivos | ⌥⌘S |
 | Modo leitura: só o arquivo na tela | ⌥⌘R |
@@ -100,6 +104,9 @@ Cada quadro tem o próprio zoom: amplie com a pinça, a roda do mouse ou ⌘ com
 | Voltar ou avançar 5 segundos | ⇧← ou ⇧→ |
 | Ativar ou desativar o som | M |
 | Repetir o vídeo ao terminar | R ou menu ⋯ da barra do vídeo › Repetir |
+| Salvar o quadro que está na tela como imagem | ⇧⌘S |
+
+Para salvar um quadro do vídeo, pare no ponto que quiser e clique no botão de câmera da barra do vídeo, clique no vídeo com o botão direito ou escolha **Arquivo › Salvar quadro como imagem…** (⇧⌘S). A imagem sai em PNG ou JPEG, na resolução do vídeo. Se ele estiver tocando, pausa enquanto você escolhe onde salvar e depois continua. O Meridian sugere a pasta do vídeo e um nome com o momento do quadro.
 
 ### PDFs
 
@@ -151,7 +158,11 @@ A foto ocupa a janela inteira. Os controles flutuam sobre ela em vidro: o nome n
 
 O Meridian mantém a foto na tela enquanto prepara a próxima e carrega mais detalhes conforme a resolução da janela e o zoom. A transição respeita a opção Reduzir Movimento do macOS.
 
-O recorte e o giro podem ser exportados em PNG ou JPEG, na resolução da imagem de origem. O Meridian preserva o arquivo original. Em imagens animadas, o recorte e a cópia usam o quadro principal. TIFF de múltiplas páginas aparece como imagem estática.
+Girar uma foto com ⌘L ou ⇧⌘L, pelo botão na coluna de ferramentas ou durante o recorte, muda o próprio arquivo, sem recomprimir a imagem e sem perda de qualidade. A gravação acontece logo depois do último clique; para voltar atrás, gire para o outro lado. Vale para JPG, PNG, HEIC, TIFF e BMP. Nos outros formatos, em imagens animadas, em TIFF de várias páginas e em arquivos que você não pode alterar, o giro fica só na tela, e o Meridian avisa. Cancelar o recorte não desfaz o giro.
+
+Para excluir o arquivo atual, pressione ⌘⌫, clique no botão de lixeira ou escolha **Arquivo › Mover para o Lixo**. O comando também aparece ao clicar com o botão direito numa miniatura. O Meridian pede confirmação, que você pode dispensar com **Não perguntar novamente**, e passa ao arquivo seguinte. O arquivo vai para o Lixo do macOS e pode ser recuperado de lá.
+
+Ao recortar, **Salvar cópia** (⇧⌘S) cria um arquivo novo em PNG ou JPEG, na resolução da imagem de origem, e o original continua inteiro. **Substituir original** (⌘S) grava o recorte no próprio arquivo, no mesmo formato e com os metadados da foto, como data, câmera e local. O Meridian pede confirmação, porque o que ficou de fora não pode ser recuperado. Substituir funciona com JPG, PNG, HEIC, TIFF e BMP; nos outros formatos, salve uma cópia. Em imagens animadas, o recorte e a cópia usam o quadro principal. TIFF de múltiplas páginas aparece como imagem estática.
 
 ## Formatos
 
